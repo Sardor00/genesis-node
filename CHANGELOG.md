@@ -1,0 +1,13 @@
+# Changelog
+
+## 0.1.1-alpha — controlled testing candidate
+
+- Continuous catchup with a 30-second poll after synchronization.
+- Automatic reconnection for recognized temporary network failures with 1–60 second exponential backoff; existing verified ledger is reused.
+- Optional one-shot mode and graceful SIGINT/SIGTERM cleanup.
+- Each batch checks its own remote target rather than a single fixed initial height; claimed monetary supply is checked when the batch reaches that target.
+- Bootstrap certificate validity and private state directory checks.
+- Eight dependency-free synchronization-loop tests and updated installation instructions.
+- Existing chain ID, consensus, genesis, cryptographic authentication and storage implementation preserved.
+
+Validation performed in the packaging environment: eight mocked control-loop tests, JavaScript syntax checks, shell syntax check. Full runtime imports and live connectivity were not tested here due to the unavailable required Node runtime and npm dependencies. Dependency lockfile and license selection remain pending.

@@ -1,0 +1,15 @@
+{
+  "header": {
+    "version": 4,
+    "chainId": "GENESIS-V4-TESTNET-1",
+    "index": 0,
+    "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "timestamp": 1795046400000,
+    "difficulty": 8,
+    "transactionRoot": "5fe492d28bc3941ec4f1f2c9d79d73f3c4f91f762610ada9f8a93ec738663b69",
+    "miner": "TGEN4C5BDDFD538954B187465D43352E59ABD109CBA406EA7E0B6",
+    "nonce": 292
+  },
+  "blockHash": "007c72cdf509189dd6e7000630fa9f7be0571d68041826d8e3b093ddb9d99910",
+  "transactions": []
+}

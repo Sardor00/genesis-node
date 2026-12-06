@@ -1,0 +1,25 @@
+# Dependencies and generated artifacts
+node_modules/
+coverage/
+*.log
+*.tar.gz
+*.zip
+# Local node state and private configuration
+.env
+.env.*
+.genesis-node-alpha/
+ledger/
+*-node-test-*/
+internet-sync-*/
+*.db
+*.sqlite*
+*.pem
+*.key
+*.p12
+*.pfx
+*.lock
+wallet*.json
+identity*.json
+# Only the frozen public genesis key belongs in source control
+secrets/*
+!secrets/genesis-miner-public.hex
