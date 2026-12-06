@@ -52,7 +52,7 @@ Conflicting or behind remote history, malformed responses, invalid consensus, ce
 - Repeated full-history validation and the existing 100,000-block synchronization limit remain scalability constraints.
 - Automatic retry applies only to recognized network/transient errors. Unclassified failures require inspection.
 - The package contains exact dependency versions but no registry-generated lockfile yet. The maintainer should generate, review and publish a lockfile before broader distribution.
-- No license has been authorized by the maintainer; the package is marked UNLICENSED pending that decision. This archive is for private review and controlled testing, not an open-source release grant.
+- GENESIS is licensed under the MIT License.
 - Full runtime verification on Node.js 26.13.0 and independent external installation are pending.
 
 ## Development checks
@@ -65,3 +65,7 @@ Conflicting or behind remote history, malformed responses, invalid consensus, ce
 - [Security and responsible reporting](SECURITY.md)
 - [Release checklist](docs/RELEASE-CHECKLIST.md)
 - [Changelog](CHANGELOG.md)
+
+## License
+
+[MIT License](LICENSE) — Copyright (c) 2026 Sardor00.
