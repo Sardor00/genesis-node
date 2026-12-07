@@ -1,4 +1,4 @@
-# Architecture — GENESIS Node v0.1.1-alpha
+# Architecture — GENESIS Node v0.1.2-alpha
 
 This repository is the controlled testnet reader, not the production VPS deployment or a complete mining node distribution.
 

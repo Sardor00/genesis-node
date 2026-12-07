@@ -19,7 +19,7 @@ test ! -L "$STATE/ledger"
 test -s "$STATE/genesis.json"
 test ! -L "$STATE/genesis.json"
 test ! -L "$STATE/run.lock"
-echo 'GENESIS NODE v0.1.1-alpha — controlled testnet reader'
+echo 'GENESIS NODE v0.1.2-alpha — controlled testnet reader'
 args=("$PWD/direct-vps-peer-1796570129.json" "$STATE")
 if [ "$MODE" = --once ]; then args+=(--once); fi
 exec flock -n -E 75 -F "$STATE/run.lock" node live-internet-sync.mjs "${args[@]}"

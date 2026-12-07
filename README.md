@@ -1,4 +1,4 @@
-# GENESIS Node v0.1.1-alpha
+# GENESIS Node v0.1.2-alpha
 
 An independently validating, read-only client for the experimental GENESIS V4 testnet.
 
@@ -18,7 +18,7 @@ Linux or Android Termux, Node.js >=26.13.0, npm, bash, GNU coreutils (realpath),
 Extract the archive into a new directory, enter it, and run:
 
 ```sh
-npm install --ignore-scripts --no-audit --no-fund
+npm ci --ignore-scripts --no-audit --no-fund
 npm test
 npm run check
 bash start.sh
@@ -51,9 +51,9 @@ Conflicting or behind remote history, malformed responses, invalid consensus, ce
 - The reader serves periodically validated snapshots; it may lag production.
 - Repeated full-history validation and the existing 100,000-block synchronization limit remain scalability constraints.
 - Automatic retry applies only to recognized network/transient errors. Unclassified failures require inspection.
-- The package contains exact dependency versions but no registry-generated lockfile yet. The maintainer should generate, review and publish a lockfile before broader distribution.
+- Runtime dependencies are locked for reproducible installation.
 - GENESIS is licensed under the MIT License.
-- Full runtime verification on Node.js 26.13.0 and independent external installation are pending.
+- Runtime verification on Samsung Termux passed; external installation is pending.
 
 ## Development checks
 
