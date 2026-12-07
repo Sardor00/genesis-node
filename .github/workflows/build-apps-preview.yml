@@ -1,0 +1,63 @@
+name: Build GENESIS companion apps
+on:
+  push:
+    branches: [apps-preview]
+    paths: ['apps/**', '.github/workflows/build-apps-preview.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build portable x64 launcher
+        run: dotnet publish apps/windows/Genesis.Node.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o dist/windows
+      - name: Hash executable
+        shell: pwsh
+        run: |
+          $file = 'dist/windows/GENESIS-Node.exe'
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+          "$hash  GENESIS-Node.exe" | Set-Content -Encoding ascii "$file.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GENESIS-Windows-x64-preview
+          path: |
+            dist/windows/GENESIS-Node.exe
+            dist/windows/GENESIS-Node.exe.sha256
+          if-no-files-found: error
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Check shell scripts
+        run: |
+          bash -n apps/shared/install.sh
+          bash -n apps/shared/run.sh
+      - name: Install Android SDK platform
+        run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
+      - name: Build debug-signed APK
+        working-directory: apps/android
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Stage and verify APK
+        run: |
+          mkdir -p dist/android
+          cp apps/android/app/build/outputs/apk/debug/app-debug.apk dist/android/GENESIS-Node-preview.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose dist/android/GENESIS-Node-preview.apk
+          cd dist/android
+          sha256sum GENESIS-Node-preview.apk > GENESIS-Node-preview.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GENESIS-Android-preview
+          path: dist/android/
+          if-no-files-found: error
