@@ -44,6 +44,11 @@ jobs:
         run: |
           bash -n apps/shared/install.sh
           bash -n apps/shared/run.sh
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+
       - name: Install Android SDK platform
         run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
       - name: Build debug-signed APK
