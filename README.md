@@ -69,3 +69,25 @@ Conflicting or behind remote history, malformed responses, invalid consensus, ce
 ## License
 
 [MIT License](LICENSE) — Copyright (c) 2026 Sardor00.
+
+## December 2026 Performance Update
+
+GENESIS V4 now supports incremental consensus replay,
+verified-prefix block admission and optimized durable storage.
+
+- 3.41x faster median block admission at 2,000 blocks.
+- 6.81x faster median block admission at 10,000 blocks.
+- 81/81 consolidated regression tests passed.
+- Deployed on Samsung and VPS with authenticated network agreement.
+- Existing flat storage remains the production default.
+- Consensus activation remains scheduled at height 1941.
+
+Measurements use synthetic blockchain histories.
+
+See [Performance report](PERFORMANCE-2026-12-08.md).
+
+Run the performance regression suite with:
+
+    npm run test:performance
+
+GENESIS V4 remains an experimental testnet.

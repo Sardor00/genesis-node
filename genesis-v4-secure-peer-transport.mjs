@@ -20,6 +20,10 @@ import {
   STATE_ROOT_DOMAIN
 } from "./genesis-v4-state-root.mjs";
 
+import { CONSENSUS_ACTIVATION_HEIGHT } from "./genesis-v4-upgrade-activation.mjs";
+import { GENESIS_DIFFICULTY, TARGET_INTERVAL_MS, MIN_DIFFICULTY, MAX_DIFFICULTY } from "./genesis-v4-difficulty.mjs";
+import { MAX_BLOCK_TRANSACTIONS, MAX_BLOCK_BYTES } from "./genesis-v4-consensus.mjs";
+
 const CHAIN_ID = "GENESIS-V4-TESTNET-1";
 const PROTOCOL_VERSION = 4;
 
@@ -46,7 +50,24 @@ export const MONETARY_FINGERPRINT = crypto
   .digest("hex");
 export const CONSENSUS_RULES = Object.freeze({
   chainId: CHAIN_ID,
-  revision: "V4-STATE-ROOT-1",
+  revision: "V4-CONSENSUS-HARDENING-1",
+  consensusActivationHeight: CONSENSUS_ACTIVATION_HEIGHT,
+  difficultyGenesis: GENESIS_DIFFICULTY,
+  difficultyMinimum: MIN_DIFFICULTY,
+  difficultyMaximum: MAX_DIFFICULTY,
+  difficultyTargetIntervalMs: TARGET_INTERVAL_MS,
+  difficultyWindowBlocks: 10,
+  difficultyRetargetHeightRemainder: 1,
+  difficultyLegacyLowerWindowMs: 75000,
+  difficultyLegacyUpperWindowMs: 1200000,
+  difficultyLowerWindowMs: 10 * TARGET_INTERVAL_MS / 2,
+  difficultyUpperWindowMs: 10 * TARGET_INTERVAL_MS * 2,
+  difficultyAdjustmentBits: 1,
+  difficultyBoundaryPolicy: "strict-outside-inclusive-hold",
+  maxBlockTransactions: MAX_BLOCK_TRANSACTIONS,
+  maxCanonicalBlockBytes: MAX_BLOCK_BYTES,
+  canonicalBlockEncoding: "RFC8785-JCS-UTF8",
+  requiredBlockFields: Object.freeze(["blockHash", "header", "transactions"]),
   monetaryFingerprint: MONETARY_FINGERPRINT,
   stateRootActivationHeight: STATE_ROOT_ACTIVATION_HEIGHT,
   stateRootHeaderField: "stateRoot",

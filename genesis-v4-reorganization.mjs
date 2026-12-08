@@ -14,7 +14,8 @@ export function reorganizeToCandidate({
   maxReorgDepth = 100,
   metadata = {},
   orphanRecovery = false,
-  recoveryTime = Date.now()
+  recoveryTime = Date.now(),
+  futureLimitMs = 120000
 }) {
   assert(storage && typeof storage.commitGeneration === "function", "Generation storage is required");
   assert(Number.isSafeInteger(maxReorgDepth) && maxReorgDepth >= 0, "Invalid reorganization depth limit");
@@ -36,6 +37,28 @@ export function reorganizeToCandidate({
   const attachCount = candidate.height - commonAncestorHeight;
   assert(detachCount <= maxReorgDepth, "Reorganization exceeds maximum detach depth");
   assert(attachCount <= maxReorgDepth, "Reorganization exceeds maximum attach depth");
+
+  // Local admission policy, not historical consensus. Check only the
+  // newly attached branch, after fork preference and depth validation.
+  assert(Number.isSafeInteger(recoveryTime) && recoveryTime >= 0,
+    "Invalid local clock");
+  assert(Number.isSafeInteger(futureLimitMs) && futureLimitMs >= 0,
+    "Invalid future-time admission limit");
+  const cutoff = recoveryTime + futureLimitMs;
+  assert(Number.isSafeInteger(cutoff), "Invalid admission cutoff");
+  // Consensus requires timestamps to increase strictly along the branch.
+  // Thus the validated candidate tip is the maximum attached timestamp.
+  if (attachCount > 0 && candidate.chain.at(-1).header.timestamp > cutoff) {
+    return {
+      switched: false,
+      deferred: true,
+      reason: "FUTURE_BRANCH",
+      eligibleAt: candidate.chain.at(-1).header.timestamp - futureLimitMs,
+      commonAncestorHeight,
+      currentTipHash: current.tipHash,
+      candidateTipHash: candidate.tipHash
+    };
+  }
 
   const orphanedTransactions = [];
   for (let height = commonAncestorHeight + 1; height <= current.height; height++) {

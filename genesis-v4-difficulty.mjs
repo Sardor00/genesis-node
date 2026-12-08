@@ -4,6 +4,10 @@ export const GENESIS_DIFFICULTY = 8;
 export const TARGET_INTERVAL_MS = 300000;
 export const MIN_DIFFICULTY = 4;
 export const MAX_DIFFICULTY = 20;
+// LAB ONLY. Never deploy this synthetic activation height to live nodes.
+import { CONSENSUS_ACTIVATION_HEIGHT } from "./genesis-v4-upgrade-activation.mjs";
+export const LAB_ACTIVATION_HEIGHT = CONSENSUS_ACTIVATION_HEIGHT;
+const WINDOW_TARGET_MS = 10 * TARGET_INTERVAL_MS;
 
 function expectedForHeight(history, height) {
   const parentDifficulty = history[height - 1].header.difficulty;
@@ -22,9 +26,12 @@ function expectedForHeight(history, height) {
 
   let next = parentDifficulty;
 
-  if (elapsed < 75000) {
+  const lower = height < LAB_ACTIVATION_HEIGHT ? 75000 : WINDOW_TARGET_MS / 2;
+  const upper = height < LAB_ACTIVATION_HEIGHT ? 1200000 : WINDOW_TARGET_MS * 2;
+
+  if (elapsed < lower) {
     next++;
-  } else if (elapsed > 1200000) {
+  } else if (elapsed > upper) {
     next--;
   }
 

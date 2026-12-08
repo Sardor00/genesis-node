@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+export const CHUNK_SIZE=512;
+const FORMAT='GENESIS-V4-INDEX-LAB-1';
+const hash=x=>crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex');
+const isHash=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
+const internals=new WeakMap();
+function fields(x,keys){assert(x&&typeof x==='object'&&!Array.isArray(x),'Expected object');assert.deepEqual(Object.keys(x).sort(),[...keys].sort(),'Unexpected fields');}
+function entry(x,h){fields(x,['height','blockHash','checksum']);assert.equal(x.height,h,'Entry height mismatch');assert(isHash(x.blockHash)&&isHash(x.checksum),'Invalid entry digest');return Object.freeze({height:h,blockHash:x.blockHash,checksum:x.checksum});}
+function record(payload){return Object.freeze({payload,checksum:hash(payload)});}
+function verified(r,expected){fields(r,['payload','checksum']);assert(isHash(r.checksum)&&r.checksum===hash(r.payload),'Record checksum mismatch');if(expected!==undefined)assert.equal(r.checksum,expected,'Referenced checksum mismatch');return r.payload;}
+function chunk(entries){return record(Object.freeze({start:entries[0].height,entries:Object.freeze(entries)}));}
+function makeIndex(count,refs,tail){const root=record(Object.freeze({format:FORMAT,chunkSize:CHUNK_SIZE,count,tipHash:tail.payload.entries.at(-1).blockHash,chunks:Object.freeze(refs)}));const index=Object.freeze({root});internals.set(index,{tail});return index;}
+export function buildIndex(entries){assert(Array.isArray(entries)&&entries.length>0,'Nonempty index required');const chunks=[];for(let i=0;i<entries.length;i+=CHUNK_SIZE)chunks.push(chunk(entries.slice(i,i+CHUNK_SIZE).map((x,j)=>entry(x,i+j))));return {index:makeIndex(entries.length,chunks.map(c=>c.checksum),chunks.at(-1)),chunks};}
+export function appendIndex(index,next){const state=internals.get(index);assert(state,'Unverified index');const {count,chunks}=index.root.payload;assert(Number.isSafeInteger(count+1));const e=entry(next,count);const refs=[...chunks];let changed;if(count%CHUNK_SIZE===0){changed=chunk([e]);refs.push(changed.checksum);}else{changed=chunk([...state.tail.payload.entries,e]);refs[refs.length-1]=changed.checksum;}return {index:makeIndex(count+1,refs,changed),chunk:changed};}
+export function openIndex(root,loadChunk){const p=verified(root);fields(p,['format','chunkSize','count','tipHash','chunks']);assert.equal(p.format,FORMAT);assert.equal(p.chunkSize,CHUNK_SIZE);assert(Number.isSafeInteger(p.count)&&p.count>0,'Invalid count');assert(isHash(p.tipHash));assert(Array.isArray(p.chunks));assert.equal(p.chunks.length,Math.ceil(p.count/CHUNK_SIZE),'Invalid chunk count');const entries=[];let tail;for(let i=0;i<p.chunks.length;i++){const ref=p.chunks[i];assert(isHash(ref),'Invalid chunk digest');const c=verified(loadChunk(ref),ref);fields(c,['start','entries']);assert.equal(c.start,i*CHUNK_SIZE,'Chunk start mismatch');assert(Array.isArray(c.entries));assert.equal(c.entries.length,Math.min(CHUNK_SIZE,p.count-c.start),'Chunk length mismatch');const es=c.entries.map((e,j)=>entry(e,c.start+j));entries.push(...es);tail=chunk(es);assert.equal(tail.checksum,ref,'Noncanonical chunk record');}const index=makeIndex(p.count,[...p.chunks],tail);assert.equal(index.root.checksum,root.checksum,'Noncanonical root or incorrect tip');return {index,entries:Object.freeze(entries)};}
+export const encodedBytes=x=>Buffer.byteLength(JSON.stringify(x),'utf8');

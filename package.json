@@ -12,7 +12,8 @@
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "check": "node live-internet-sync.mjs --check"
+    "check": "node live-internet-sync.mjs --check",
+    "test:performance": "node --test --test-concurrency=1 test-*.mjs"
   },
   "license": "MIT"
 }

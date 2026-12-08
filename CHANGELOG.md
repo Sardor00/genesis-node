@@ -11,3 +11,14 @@
 - Existing chain ID, consensus, genesis, cryptographic authentication and storage implementation preserved.
 
 Validation performed in the packaging environment: eight mocked control-loop tests, JavaScript syntax checks, shell syntax check. Full runtime imports and live connectivity were not tested here due to the unavailable required Node runtime and npm dependencies. Dependency lockfile and license selection remain pending.
+
+## Performance update - 2026-12-08
+
+- Incremental difficulty and consensus validation.
+- Verified-prefix block admission.
+- Optimized persistent storage commits.
+- Experimental chunked indexing.
+- Read-only explorer compatibility.
+- 81 passing consolidated regression tests.
+- Existing blockchain history preserved.
+- Production deployment verified at height 1575.

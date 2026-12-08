@@ -8,7 +8,7 @@ import canonicalizeJCS from "canonicalize";
 import { GenesisStorage } from "./genesis-v4-storage.mjs";
 import { GenesisProcessLock } from "./genesis-v4-process-lock.mjs";
 import { GenesisGenerationStorage } from "./genesis-v4-generation-storage.mjs";
-import { validateCandidateChain } from "./genesis-v4-chain-validation.mjs";
+import { validateCandidateChain, extendValidatedCandidate } from "./genesis-v4-chain-validation.mjs";
 import { reorganizeToCandidate } from "./genesis-v4-reorganization.mjs";
 import { GenesisMempool } from "./genesis-v4-mempool.mjs";
 import { GenesisMempoolStorage } from "./genesis-v4-mempool-storage.mjs";
@@ -55,6 +55,7 @@ export class GenesisNode {
     now = () => Date.now(),
     futureLimitMs = 120000,
     generationMode = false,
+    chunkedIndex = false,
     maxReorgDepth = 100,
     mempoolOptions = {}
   } = {}) {
@@ -65,6 +66,9 @@ export class GenesisNode {
     this.storage = null;
     this.generationMode = generationMode;
     assert.equal(typeof generationMode, "boolean");
+    assert.equal(typeof chunkedIndex, "boolean");
+    assert(!chunkedIndex || generationMode, "Chunked index requires generation mode");
+    this.chunkedIndex = chunkedIndex;
     assert(Number.isSafeInteger(maxReorgDepth) && maxReorgDepth >= 0);
     this.maxReorgDepth = maxReorgDepth;
     this.generationStorage = null;
@@ -372,7 +376,7 @@ export class GenesisNode {
       this.storage = new GenesisStorage(this.directory);
 
       this.generationStorage = this.generationMode
-        ? new GenesisGenerationStorage(this.directory)
+        ? new GenesisGenerationStorage(this.directory, { chunkedIndex: this.chunkedIndex })
         : null;
 
       return this.#initializeOwned();
@@ -420,6 +424,8 @@ export class GenesisNode {
 
     if (hasActiveGeneration) {
       const active = this.generationStorage.loadActiveGeneration();
+      const format = JSON.parse(fs.readFileSync(this.generationStorage.activePointerFile, "utf8")).payload.format;
+      assert(this.chunkedIndex || format === 1, "Chunked ledger requires explicit chunkedIndex writer mode");
       const replayed = validateCandidateChain({
         genesis,
         blocks: active.blocks.slice(1)
@@ -613,11 +619,16 @@ export class GenesisNode {
 
       const localHeight = this.chainHistory.length - 1;
 
-      // Recheck the authoritative durable chain while holding the lock.
+      // Check durable metadata now; the append commit checks every object once.
+      let active = null;
       if (this.generationMode) {
-        const active = this.generationStorage.loadActiveGeneration();
+        active = this.generationStorage.loadActiveGenerationSummary();
         assert.equal(active.height, localHeight, "Stale node: active generation height changed");
         assert.equal(active.tipHash, this.validatedChain.tipHash, "Stale node: active generation tip changed");
+        assert.equal(active.cumulativeWork, this.validatedChain.cumulativeWork,
+          "Stale node: active generation work changed");
+        assert.deepEqual(active.state, this.validatedChain.state,
+          "Stale node: active generation state changed");
       } else {
         const files = fs.readdirSync(this.storage.blocksDirectory);
         const heights = files
@@ -649,23 +660,30 @@ export class GenesisNode {
         "Unexpected block height"
       );
 
-      // Validate consensus before writing anything.
-      const result = validateBlockConsensus({
-        block,
-        parentBlock: this.chainHistory.at(-1),
-        parentState: this.state,
-        chainHistory: this.chainHistory
-      });
-
+      // Generation-mode state was fully replayed on startup or validated on
+      // the preceding commit. Extend only the module-issued immutable prefix.
+      // Keep the legacy numbered-block validation path unchanged.
+      let result;
+      let nextValidatedChain = null;
+      if (this.generationMode) {
+        assert.equal(this.chainHistory, this.validatedChain.chain,
+          "Validated history reference mismatch");
+        assert.equal(this.state, this.validatedChain.state,
+          "Validated state reference mismatch");
+        const extension = extendValidatedCandidate(this.validatedChain, block);
+        nextValidatedChain = extension.candidate;
+        result = extension.execution;
+        // Use the owned, verified copy for deferred storage and time policy.
+        block = nextValidatedChain.chain.at(-1);
+      } else {
+        result = validateBlockConsensus({
+          block,
+          parentBlock: this.chainHistory.at(-1),
+          parentState: this.state,
+          chainHistory: this.chainHistory
+        });
+      }
       validateState(result.state);
-
-      // Build an independently replayed immutable candidate before any durable write.
-      const nextValidatedChain = this.generationMode
-        ? validateCandidateChain({
-            genesis: this.chainHistory[0],
-            blocks: [...this.chainHistory.slice(1), block]
-          })
-        : null;
 
     // Local admission policy; consensus remains independent of wall time.
     const localTime = this.now();
@@ -676,6 +694,9 @@ export class GenesisNode {
     assert(Number.isSafeInteger(admissionCutoff), "Invalid admission cutoff");
 
     if (block.header.timestamp > admissionCutoff) {
+      // Deferred blocks do not enter commitGeneration, so retain the full
+      // storage verification before writing the deferred queue.
+      if (this.generationMode) this.generationStorage.loadActiveGeneration();
       const existing = this.deferredBlocks.get(expectedHeight);
 
       if (
@@ -717,7 +738,8 @@ export class GenesisNode {
           blocks: nextValidatedChain.chain,
           state: nextValidatedChain.state,
           metadata: { chainId: CHAIN_ID },
-          cumulativeWork: nextValidatedChain.cumulativeWork
+          cumulativeWork: nextValidatedChain.cumulativeWork,
+          expectedActive: active
         });
       } catch (error) {
         this.#requireRecovery(error);
@@ -816,7 +838,8 @@ export class GenesisNode {
           maxReorgDepth: this.maxReorgDepth,
           metadata,
           orphanRecovery: Boolean(this.mempoolStorage),
-          recoveryTime: this.now()
+          recoveryTime: this.now(),
+          futureLimitMs: this.futureLimitMs
         });
       } catch (error) {
         this.#requireRecovery(error);

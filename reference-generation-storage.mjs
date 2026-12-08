@@ -1,0 +1,338 @@
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import assert from "node:assert/strict";
+
+const sha256 = value => crypto.createHash("sha256").update(value).digest("hex");
+const json = value => JSON.stringify(value);
+
+function fsyncDirectory(directory) {
+  const fd = fs.openSync(directory, fs.constants.O_RDONLY);
+  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+}
+
+function writeDurable(file, content, {
+  onRenamed = () => {}
+} = {}) {
+  const dir = path.dirname(file);
+  fs.mkdirSync(dir, { recursive: true });
+  const temp = `${file}.tmp-${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
+  const fd = fs.openSync(temp, "wx", 0o600);
+  try {
+    fs.writeFileSync(fd, content);
+    fs.fsyncSync(fd);
+  } finally { fs.closeSync(fd); }
+  fs.renameSync(temp, file);
+  onRenamed();
+  fsyncDirectory(dir);
+}
+
+function readJson(file) {
+  return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+
+function verifyRecord(record, label) {
+  assert(record && typeof record === "object", `${label} record missing`);
+  assert(Object.prototype.hasOwnProperty.call(record, "payload"), `${label} payload missing`);
+  assert.match(record.checksum ?? "", /^[0-9a-f]{64}$/, `${label} checksum missing or malformed`);
+  assert.equal(record.checksum, sha256(json(record.payload)), `${label} checksum mismatch`);
+  return record.payload;
+}
+
+/**
+ * Generation-based active-chain storage. A fully synced immutable generation
+ * is prepared first; one checksummed active-pointer rename is the commit point.
+ * Old generations are retained until an explicit later pruning policy exists.
+ */
+export class GenesisGenerationStorage {
+  constructor(directory, { fault = () => {} } = {}) {
+    assert(typeof directory === "string" && directory.length > 0);
+    assert.equal(typeof fault, "function");
+    this.directory = path.resolve(directory);
+    this.generationsDirectory = path.join(this.directory, "generations");
+    this.objectsDirectory = path.join(this.directory, "objects");
+    this.activePointerFile = path.join(this.directory, "active-generation.json");
+    this.fault = fault;
+    fs.mkdirSync(this.generationsDirectory, { recursive: true });
+    fs.mkdirSync(this.objectsDirectory, { recursive: true });
+    fsyncDirectory(this.directory);
+  }
+
+  commitGeneration({ blocks, state, metadata, cumulativeWork }) {
+    assert(Array.isArray(blocks) && blocks.length >= 1, "Complete chain including genesis required");
+    assert(state && typeof state === "object", "State is required");
+    assert(metadata && typeof metadata === "object", "Metadata is required");
+    assert(typeof cumulativeWork === "bigint" && cumulativeWork >= 0n, "Cumulative work must be non-negative BigInt");
+
+    const height = blocks.length - 1;
+    const tip = blocks[height];
+    assert.equal(tip?.header?.index, height, "Tip height mismatch");
+    assert.match(tip?.blockHash ?? "", /^[0-9a-f]{64}$/);
+
+    const generationId = `${Date.now()}-${process.pid}-${crypto.randomBytes(8).toString("hex")}`;
+    const staging = path.join(this.generationsDirectory, `.staging-${generationId}`);
+    const finalDirectory = path.join(this.generationsDirectory, generationId);
+    fs.mkdirSync(staging, { recursive: true, mode: 0o700 });
+    let pointerRenamed = false;
+    let pointerSynced = false;
+
+    try {
+      this.fault("staging-created");
+      const blockEntries = [];
+      for (let i = 0; i < blocks.length; i++) {
+        assert.equal(blocks[i]?.header?.index, i, `Non-contiguous block at ${i}`);
+        const payload = blocks[i];
+        const blockHash = payload?.blockHash;
+        assert.match(blockHash ?? "", /^[0-9a-f]{64}$/, `Invalid block hash at ${i}`);
+        const checksum = sha256(json(payload));
+        const objectFile = path.join(this.objectsDirectory, `${blockHash}.json`);
+        if (fs.existsSync(objectFile)) {
+          const existing = verifyRecord(readJson(objectFile), `Block object ${i}`);
+          assert.deepEqual(existing, payload, `Conflicting block object at height ${i}`);
+        } else {
+          writeDurable(objectFile, json({ payload, checksum }));
+        }
+        blockEntries.push({ height: i, blockHash, checksum });
+      }
+      this.fault("blocks-written");
+
+      const statePayload = { height, blockHash: tip.blockHash, state };
+      writeDurable(path.join(staging, "state.json"), json({ payload: statePayload, checksum: sha256(json(statePayload)) }));
+      this.fault("state-written");
+
+      const metadataPayload = {
+        ...metadata,
+        height,
+        blockHash: tip.blockHash,
+        cumulativeWork: cumulativeWork.toString()
+      };
+      writeDurable(path.join(staging, "metadata.json"), json({ payload: metadataPayload, checksum: sha256(json(metadataPayload)) }));
+      this.fault("metadata-written");
+
+      const manifest = {
+        format: 1,
+        generationId,
+        blockCount: blocks.length,
+        height,
+        tipHash: tip.blockHash,
+        cumulativeWork: cumulativeWork.toString(),
+        blockEntries,
+        stateChecksum: sha256(json(statePayload)),
+        metadataChecksum: sha256(json(metadataPayload))
+      };
+      writeDurable(path.join(staging, "manifest.json"), json({ payload: manifest, checksum: sha256(json(manifest)) }));
+      fsyncDirectory(staging);
+      this.fault("generation-synced");
+
+      fs.renameSync(staging, finalDirectory);
+      fsyncDirectory(this.generationsDirectory);
+      this.fault("generation-published");
+
+      let previousGenerationId = null;
+      if (fs.existsSync(this.activePointerFile)) {
+        try {
+          previousGenerationId = verifyRecord(readJson(this.activePointerFile), "Previous active pointer").generationId;
+        } catch {
+          // The new pointer below remains the only commit authority.
+        }
+      }
+      const pointerPayload = {
+        format: 1,
+        generationId,
+        manifestChecksum: sha256(json(manifest))
+      };
+      writeDurable(
+        this.activePointerFile,
+        json({
+          payload: pointerPayload,
+          checksum: sha256(json(pointerPayload))
+        }),
+        {
+          onRenamed: () => {
+            pointerRenamed = true;
+          }
+        }
+      );
+
+      pointerSynced = true;
+
+      this.fault("active-pointer-committed");
+      // The active pointer is already committed.
+      // Optional cleanup must not turn a successful
+      // durable commit into a reported failure.
+      try {
+        this.pruneGenerations(
+          new Set(
+            [generationId, previousGenerationId]
+              .filter(Boolean)
+          )
+        );
+
+        this.pruneBlockObjects();
+
+      } catch (error) {
+        process.emitWarning(
+          "GENESIS post-commit cleanup failed: " +
+          error.message,
+          { code: "GENESIS_PRUNING_FAILED" }
+        );
+      }
+
+      return { generationId, height, tipHash: tip.blockHash, cumulativeWork };
+    } catch (error) {
+      // Never remove a generation after the active pointer may have committed.
+      // Before publication, only the private staging directory is disposable.
+      if (pointerRenamed) {
+        const uncertain = new Error(
+          pointerSynced
+            ? "Failure after durable pointer commitment"
+            : "Active pointer replaced but durability is uncertain",
+          { cause: error }
+        );
+
+        uncertain.code = "GENESIS_COMMIT_UNCERTAIN";
+        uncertain.generationId = generationId;
+        uncertain.pointerSynced = pointerSynced;
+
+        throw uncertain;
+      }
+
+      if (fs.existsSync(staging)) {
+        try {
+          fs.rmSync(staging, {
+            recursive: true,
+            force: true
+          });
+        } catch (cleanupError) {
+          process.emitWarning(
+            "Failed staging cleanup: " +
+            cleanupError.message,
+            { code: "GENESIS_STAGING_CLEANUP_FAILED" }
+          );
+        }
+      }
+
+      throw error;
+    }
+  }
+
+  synchronizeActivePointer() {
+    const fd = fs.openSync(
+      this.activePointerFile,
+      fs.constants.O_RDONLY
+    );
+
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+
+    fsyncDirectory(this.directory);
+  }
+
+  loadActiveGeneration() {
+    assert(fs.existsSync(this.activePointerFile), "No generation has been committed");
+    const pointerRecord = readJson(this.activePointerFile);
+    const pointer = verifyRecord(pointerRecord, "Active pointer");
+    assert.equal(pointer.format, 1);
+    assert.match(pointer.generationId, /^[0-9]+-[0-9]+-[0-9a-f]+$/);
+
+    const generationDirectory = path.join(this.generationsDirectory, pointer.generationId);
+    const manifestRecord = readJson(path.join(generationDirectory, "manifest.json"));
+    const manifest = verifyRecord(manifestRecord, "Generation manifest");
+    assert.equal(sha256(json(manifest)), pointer.manifestChecksum, "Active pointer does not match manifest");
+    assert.equal(manifest.generationId, pointer.generationId);
+    assert.equal(manifest.format, 1);
+    assert.equal(manifest.blockCount, manifest.height + 1);
+    assert(Array.isArray(manifest.blockEntries));
+    assert.equal(manifest.blockEntries.length, manifest.blockCount);
+    assert.match(manifest.tipHash, /^[0-9a-f]{64}$/);
+    assert.match(manifest.cumulativeWork, /^(0|[1-9][0-9]*)$/);
+
+    const blocks = [];
+    for (let i = 0; i < manifest.blockCount; i++) {
+      const entry = manifest.blockEntries[i];
+      assert.equal(entry?.height, i, `Manifest height mismatch at ${i}`);
+      assert.match(entry?.blockHash ?? "", /^[0-9a-f]{64}$/, `Manifest hash invalid at ${i}`);
+      const record = readJson(path.join(this.objectsDirectory, `${entry.blockHash}.json`));
+      const block = verifyRecord(record, `Block ${i}`);
+      assert.equal(record.checksum, entry.checksum, `Manifest block checksum mismatch at ${i}`);
+      assert.equal(block?.header?.index, i);
+      assert.equal(block?.blockHash, entry.blockHash);
+      blocks.push(block);
+    }
+    assert.equal(blocks.at(-1).blockHash, manifest.tipHash, "Generation tip mismatch");
+
+    const stateRecord = readJson(path.join(generationDirectory, "state.json"));
+    const statePayload = verifyRecord(stateRecord, "State");
+    assert.equal(stateRecord.checksum, manifest.stateChecksum);
+    assert.equal(statePayload.height, manifest.height);
+    assert.equal(statePayload.blockHash, manifest.tipHash);
+
+    const metadataRecord = readJson(path.join(generationDirectory, "metadata.json"));
+    const metadata = verifyRecord(metadataRecord, "Metadata");
+    assert.equal(metadataRecord.checksum, manifest.metadataChecksum);
+    assert.equal(metadata.height, manifest.height);
+    assert.equal(metadata.blockHash, manifest.tipHash);
+    assert.equal(metadata.cumulativeWork, manifest.cumulativeWork);
+
+    return {
+      generationId: pointer.generationId,
+      blocks,
+      state: statePayload.state,
+      metadata,
+      height: manifest.height,
+      tipHash: manifest.tipHash,
+      cumulativeWork: BigInt(manifest.cumulativeWork)
+    };
+  }
+
+  pruneGenerations(retain = new Set()) {
+    assert(retain instanceof Set, "Retained generations must be a Set");
+    const removed = [];
+    for (const name of fs.readdirSync(this.generationsDirectory)) {
+      if (name.startsWith(".staging-") || retain.has(name)) continue;
+      if (!/^[0-9]+-[0-9]+-[0-9a-f]+$/.test(name)) continue;
+      fs.rmSync(path.join(this.generationsDirectory, name), { recursive: true, force: true });
+      removed.push(name);
+    }
+    if (removed.length) fsyncDirectory(this.generationsDirectory);
+    return removed;
+  }
+
+  pruneBlockObjects() {
+    const referenced = new Set();
+    try {
+      for (const name of fs.readdirSync(this.generationsDirectory)) {
+        if (!/^[0-9]+-[0-9]+-[0-9a-f]+$/.test(name)) continue;
+        const manifestRecord = readJson(path.join(this.generationsDirectory, name, "manifest.json"));
+        const manifest = verifyRecord(manifestRecord, `Manifest ${name}`);
+        for (const entry of manifest.blockEntries ?? []) referenced.add(entry.blockHash);
+      }
+    } catch {
+      // A failed optional garbage collection must never invalidate a committed chain.
+      return [];
+    }
+    const removed = [];
+    for (const name of fs.readdirSync(this.objectsDirectory)) {
+      const match = name.match(/^([0-9a-f]{64})\.json$/);
+      if (!match || referenced.has(match[1])) continue;
+      fs.rmSync(path.join(this.objectsDirectory, name), { force: true });
+      removed.push(name);
+    }
+    if (removed.length) fsyncDirectory(this.objectsDirectory);
+    return removed;
+  }
+
+  discardIncompleteStaging() {
+    const removed = [];
+    for (const name of fs.readdirSync(this.generationsDirectory)) {
+      if (!name.startsWith(".staging-")) continue;
+      fs.rmSync(path.join(this.generationsDirectory, name), { recursive: true, force: true });
+      removed.push(name);
+    }
+    if (removed.length) fsyncDirectory(this.generationsDirectory);
+    return removed;
+  }
+}
