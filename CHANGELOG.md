@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.1.3-alpha
+
+- Public encrypted wallet distribution.
+- Configurable permissionless HTTPS miner.
+- Credential-free payment broadcasting.
+- Configurable trusted HTTPS endpoints.
+- 42 passing wallet regression tests.
+- 6 passing public miner tests.
+- No consensus changes.
+
+
 ## 0.1.1-alpha — controlled testing candidate
 
 - Continuous catchup with a 30-second poll after synchronization.

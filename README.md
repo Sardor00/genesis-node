@@ -1,13 +1,13 @@
-# GENESIS Node v0.1.2-alpha
+# GENESIS Node, Wallet and Miner v0.1.3-alpha
 
-An independently validating, read-only client for the experimental GENESIS V4 testnet.
+An independently validating blockchain reader, encrypted wallet and gateway-based miner for the experimental GENESIS V4 testnet.
 
 - Chain ID: `GENESIS-V4-TESTNET-1`
 - Consensus: Proof-of-Work (SHA-256)
 - Maximum supply: 21,000,000 GEN (8 decimal places)
 - Bootstrap: fixed, pinned GENESIS testnet reader on TCP 44002
 
-**Controlled developer preview only.** Testnet GEN is not a financial asset. No external audit has been completed. The server currently allows authorized source IPs only; contact the operator before attempting external connectivity. The bootstrap is not an unrestricted public peer network.
+**Experimental public testnet.** Testnet GEN has no established monetary value. No external security audit has been completed. Public payments and gateway-based mining are available without pilot credentials.
 
 ## Requirements
 
@@ -47,7 +47,7 @@ Conflicting or behind remote history, malformed responses, invalid consensus, ce
 
 ## Known limitations
 
-- Fixed single bootstrap; no permissionless discovery, public inbound node, mining, wallet or transaction submission interface.
+- Fixed single bootstrap for the independent reader. Public wallet payments and gateway-based mining are supported. Autonomous public peer mining and block propagation remain under development.
 - The reader serves periodically validated snapshots; it may lag production.
 - Repeated full-history validation and the existing 100,000-block synchronization limit remain scalability constraints.
 - Automatic retry applies only to recognized network/transient errors. Unclassified failures require inspection.
@@ -57,7 +57,7 @@ Conflicting or behind remote history, malformed responses, invalid consensus, ce
 
 ## Development checks
 
-`npm test` runs dependency-free control-loop unit tests (mock connections and batch results). `npm run check` verifies application imports after installation. Neither replaces an end-to-end synchronization test or an external security audit.
+`npm test` runs the node control-loop and public miner tests. Wallet regression tests are available through `cd wallet && npm test`. `npm run check` verifies application imports after installation. Neither replaces an end-to-end synchronization test or an external security audit.
 
 ## Repository documentation
 
@@ -91,3 +91,10 @@ Run the performance regression suite with:
     npm run test:performance
 
 GENESIS V4 remains an experimental testnet.
+
+
+## Public wallet and miner
+
+GENESIS v0.1.3-alpha introduces credential-free wallet payments and gateway-based mining.
+
+[Wallet and miner installation guide](docs/WALLET-AND-MINER.md)

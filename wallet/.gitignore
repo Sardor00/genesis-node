@@ -1,0 +1,9 @@
+wallet-data/
+node_modules/
+.env
+.env.*
+*.token
+*.pem
+*.key
+*.bak
+*.log
