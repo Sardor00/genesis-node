@@ -98,3 +98,15 @@ GENESIS V4 remains an experimental testnet.
 GENESIS v0.1.3-alpha introduces credential-free wallet payments and gateway-based mining.
 
 [Wallet and miner installation guide](docs/WALLET-AND-MINER.md)
+
+## v0.1.4-alpha
+
+Autonomous full-node mining and authenticated duplex
+block synchronization have been demonstrated on the
+live GENESIS V4 testnet.
+
+See [v0.1.4-alpha release notes](RELEASE-v0.1.4-alpha.md).
+
+The autonomous live deployment remains a controlled
+trusted-peer pilot. Testnet GEN has no established
+monetary value.

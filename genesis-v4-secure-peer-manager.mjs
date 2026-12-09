@@ -1,3 +1,8 @@
+
+import {
+  sendBlockAnnouncement
+} from "./genesis-v4-block-announcement.mjs"
+
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { transactionId, verifyTransaction } from "./genesis-v4-transaction.mjs";
@@ -10,12 +15,21 @@ const PEER_KEY_RE = /^[A-F0-9]{64}$/;
 export class GenesisSecurePeerManager {
   constructor({ node, identity, trustedPeers, peers = [], retry = {},
     reconciliation = {},
+    blockSynchronize = null,
     onError = () => {} } = {}) {
     assert(node && typeof node.submitTransaction === "function");
     assert(identity?.privateKey?.asymmetricKeyType === "ed25519");
     assert(trustedPeers instanceof Set && Array.isArray(peers) && peers.length <= 64);
     this.node = node; this.identity = identity; this.trustedPeers = trustedPeers;
     this.onError = onError; this.closed = false;
+
+    assert(
+      blockSynchronize===null ||
+      typeof blockSynchronize==="function"
+    )
+
+    this.blockSynchronize=blockSynchronize
+    this.blockSyncActive=false
     this.closePromise = null; this.connections = new Map();
     this.seen = new Map(); this.inboundSource = new Map();
     this.pendingFetches = new Set();
@@ -145,6 +159,194 @@ export class GenesisSecurePeerManager {
     while (this.seen.size >= 20_000) this.seen.delete(this.seen.keys().next().value);
     this.seen.set(txId, now + 600_000);
     return existed;
+  }
+
+
+  announceBlock(block,{excludePeerKey=null}={}){
+
+    const height=block?.header?.index
+    const blockHash=block?.blockHash
+
+    assert(Number.isSafeInteger(height))
+    assert(height>0 && height<=100000)
+    assert.match(blockHash,/^[0-9a-f]{64}$/)
+
+    if(this.closed){
+      return {queuedCount:0,reason:"CLOSED"}
+    }
+
+    const isActive=()=>
+      this.node.chainHistory[height]?.blockHash
+      ===blockHash
+
+    if(!isActive()){
+      return {queuedCount:0,reason:"NOT_ACTIVE"}
+    }
+
+    let queuedCount=0
+
+    const notice={
+      header:{index:height},
+      blockHash
+    }
+
+    for(const peer of this.peers){
+
+      if(peer.publicKeyHex===excludePeerKey){
+        continue
+      }
+
+      const key=
+        "block:"+peer.publicKeyHex+":"+blockHash
+
+      const queued=this.retryQueue.enqueue(
+        key,
+        async()=>{
+
+          if(this.closed)return
+          if(!isActive())return
+
+          const connection=
+            await this.#connection(peer)
+
+          if(this.closed)return
+          if(!isActive())return
+
+          try{
+
+            await sendBlockAnnouncement(
+              connection,notice
+            )
+
+          }catch(error){
+
+            if([400,401,403,404,405,422]
+              .includes(error.status)){
+
+              error.retryable=false
+            }
+
+            throw error
+          }
+        },
+        {
+          kind:"block-announcement",
+          height,
+          blockHash,
+          peerKey:peer.publicKeyHex
+        }
+      )
+
+      if(queued.queued)queuedCount++
+    }
+
+    return {queuedCount}
+  }
+
+
+  handleBlockAnnouncement({
+    height,
+    blockHash,
+    fromPeerKey
+  }){
+
+    assert(Number.isSafeInteger(height))
+    assert(height>0 && height<=100000)
+    assert.match(blockHash,/^[0-9a-f]{64}$/)
+    assert.match(fromPeerKey,/^[A-F0-9]{64}$/)
+
+    if(this.closed){
+      return {reason:"CLOSED"}
+    }
+
+    if(!this.blockSynchronize){
+      return {reason:"UNAVAILABLE"}
+    }
+
+    const peer=this.peers.find(
+      item=>item.publicKeyHex===fromPeerKey
+    )
+
+    if(!peer){
+      return {reason:"UNKNOWN_PEER_ENDPOINT"}
+    }
+
+    if(
+      this.node.chainHistory[height]?.blockHash
+      ===blockHash
+    ){
+      return {reason:"ALREADY_KNOWN"}
+    }
+
+    const queued=this.retryQueue.enqueue(
+      "block-sync:"+fromPeerKey,
+
+      async()=>{
+
+        if(this.closed)return
+
+        if(this.blockSyncActive){
+          throw new Error(
+            "Block synchronization already active"
+          )
+        }
+
+        this.blockSyncActive=true
+
+        try{
+
+          const connection=
+            await this.#connection(peer)
+
+          if(this.closed)return
+
+          const before=
+            this.node.getStatus().lastBlockHash
+
+          await this.blockSynchronize(
+            connection,peer
+          )
+
+          if(this.closed)return
+
+          const after=
+            this.node.getStatus().lastBlockHash
+
+          if(
+            before!==after &&
+            !this.node.recoveryRequired
+          ){
+
+            const tip=this.node.chainHistory.at(-1)
+
+            this.announceBlock(tip,{
+              excludePeerKey:fromPeerKey
+            })
+          }
+
+        }finally{
+
+          this.blockSyncActive=false
+        }
+      },
+
+      {
+        kind:"block-sync",
+        peerKey:fromPeerKey,
+        height,
+        blockHash
+      }
+    )
+
+    if(queued.queued){
+      return {reason:"QUEUED"}
+    }
+
+    if(queued.reason==="CLOSED"){
+      return {reason:"CLOSED"}
+    }
+
+    return {reason:"BUSY"}
   }
 
   async announceTransaction(txId, {

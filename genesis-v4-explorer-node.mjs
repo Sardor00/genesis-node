@@ -1,3 +1,12 @@
+
+import {
+  startGenesisDuplexRuntime
+} from "./genesis-v4-duplex-runtime.mjs"
+
+import {
+  createBlockSyncGuard
+} from "./genesis-v4-block-sync-guard.mjs"
+
 import { GenesisMultiPeerSync } from "./genesis-v4-multipeer-sync.mjs";
 import path from "node:path";
 import { createExplorerHealthService } from "./genesis-v4-explorer-health.mjs";
@@ -76,6 +85,20 @@ let healthService;
 let address;
 let initialized = false;
 
+let duplex = null
+
+const blockSyncGuard=createBlockSyncGuard()
+
+const duplexPilotKey=
+  process.env.GENESIS_DUPLEX_PILOT_KEY??null
+
+if(duplexPilotKey &&
+   !/^[A-F0-9]{64}$/.test(duplexPilotKey)){
+
+  throw new Error("Invalid duplex pilot identity")
+}
+
+
 const miningAddress =
   process.env.GENESIS_MINING_ADDRESS || null;
 
@@ -132,8 +155,53 @@ try {
   healthService = createExplorerHealthService(node);
   await healthService.listen();
 
+  if(duplexPilotKey){
+
+    duplex=await startGenesisDuplexRuntime({
+      node,
+      mode:"listen",
+      host:"127.0.0.1",
+      port:44003,
+      key:config.key,
+      cert:config.cert,
+      identity,
+      trustedPeers:new Set([duplexPilotKey]),
+
+      runSync:task=>blockSyncGuard(async()=>{
+
+        const before=node.getStatus().lastBlockHash
+
+        const result=await task()
+
+        const after=node.getStatus()
+
+        if(before!==after.lastBlockHash){
+
+          console.log(
+            "DUPLEX BLOCK COMMITTED:",
+            after.height,
+            after.lastBlockHash
+          )
+        }
+
+        return result
+      }),
+
+      onError:error=>console.error(
+        "Duplex pilot:",
+        error.message
+      )
+    })
+
+    console.log(
+      "GENESIS PRIVATE DUPLEX LISTENER: 127.0.0.1:44003"
+    )
+  }
+
+
 } catch (startupError) {
   const cleanup = await Promise.allSettled([
+    Promise.resolve().then(()=>duplex?.close()),
     Promise.resolve().then(() => gossip?.close()),
     Promise.resolve().then(() => service?.close()),
     Promise.resolve().then(() => healthService?.close())
@@ -190,14 +258,14 @@ const syncCoordinator = new GenesisMultiPeerSync({
       { identity, trustedPeers }
     ),
   synchronize: (connection, peer, limits) =>
-    syncFromSecurePeer(
+    blockSyncGuard(()=>syncFromSecurePeer(
       node,
       connection,
       {
         ...limits,
         maxBlocksPerSync: 128
       }
-    )
+    ))
 });
 
 function synchronize() {
@@ -259,6 +327,12 @@ async function requestMining() {
     console.log("Mining result:", result.status);
 
     if (result.status === "MINED") {
+
+      if(!shuttingDown){
+
+        duplex?.announceTip(result.block)
+      }
+
       console.log("Block height:", result.block.header.index);
       console.log("Block hash:", result.block.blockHash);
       console.log("Transactions:", result.transactionsMined);
@@ -311,6 +385,7 @@ function shutdown(signal) {
     .then(() => service.close());
 
   shutdownPromise = Promise.allSettled([
+    Promise.resolve().then(()=>duplex?.close()),
     gossipClosure,
     serviceClosure,
     activeSync ?? Promise.resolve(),

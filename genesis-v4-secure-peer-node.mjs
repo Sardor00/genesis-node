@@ -1,3 +1,15 @@
+
+import {
+  startGenesisDuplexRuntime
+} from "./genesis-v4-duplex-runtime.mjs"
+
+import assert from "node:assert/strict"
+
+
+import {
+  createBlockSyncGuard
+} from "./genesis-v4-block-sync-guard.mjs"
+
 import { GenesisMultiPeerSync } from "./genesis-v4-multipeer-sync.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,8 +45,40 @@ const {
   reconciliationIntervalMs: RECONCILIATION_INTERVAL_MS,
   reconciliationBatchSize: RECONCILIATION_BATCH_SIZE,
   peers,
-  syncEndpoints
+  syncEndpoints:configuredSyncEndpoints
 } = config;
+
+const duplexMode=
+  process.env.GENESIS_DUPLEX_MODE??"off"
+
+assert(
+  ["off","listen","connect"].includes(duplexMode),
+  "Invalid duplex runtime mode"
+)
+
+if(duplexMode==="connect"){
+
+  assert.equal(
+    configuredSyncEndpoints.length,1,
+    "Exactly one duplex endpoint required"
+  )
+}
+
+const syncEndpoints=duplexMode==="connect"
+  ?[]
+  :configuredSyncEndpoints
+
+const duplexPort=Number(
+  process.env.GENESIS_DUPLEX_PORT??"0"
+)
+
+if(duplexMode==="listen"){
+
+  assert(Number.isInteger(duplexPort))
+  assert(duplexPort>=1 && duplexPort<=65535)
+  assert.notEqual(duplexPort,PORT)
+}
+
 
 const identityFile = path.join(
   DATA_DIR, "peer-identity.json"
@@ -71,8 +115,50 @@ let identity;
 let trustedPeers;
 let gossip;
 let service;
+let duplex=null
 let address;
 let initialized = false;
+
+const blockSyncGuard=createBlockSyncGuard()
+
+function relayCommittedTip(excludePeerKey=null){
+
+  if(!gossip || gossip.closed){
+    return
+  }
+
+  if(node.recoveryRequired){
+    return
+  }
+
+  const tip=node.chainHistory.at(-1)
+
+  if(!tip || tip.header.index===0){
+    return
+  }
+
+  try{
+
+    duplex?.announceTip(tip)
+
+    const result=gossip.announceBlock(
+      tip,{excludePeerKey}
+    )
+
+    console.log(
+      "BLOCK RELAY QUEUED:",
+      result.queuedCount
+    )
+
+  }catch(error){
+
+    console.error(
+      "Block relay scheduling failed:",
+      error.message
+    )
+  }
+}
+
 
 const miningAddress =
   process.env.GENESIS_MINING_ADDRESS || null;
@@ -104,6 +190,16 @@ try {
     identity,
     trustedPeers,
     peers,
+
+    blockSynchronize:connection=>
+      blockSyncGuard(()=>
+        syncFromSecurePeer(node,connection,{
+          maxBlocksPerSync:128,
+          maxSyncDurationMs:20000,
+          maxRequestTimeoutMs:10000
+        })
+      ),
+
     reconciliation: {
       intervalMs: RECONCILIATION_INTERVAL_MS,
       batchSize: RECONCILIATION_BATCH_SIZE
@@ -122,13 +218,43 @@ try {
     identity,
     trustedPeers,
     onTransactionAnnouncement: message =>
-      gossip.handleAnnouncement(message)
+      gossip.handleAnnouncement(message),
+
+    onBlockAnnouncement:message=>
+      gossip.handleBlockAnnouncement(message)
   });
 
   address = await service.listen();
 
+  if(duplexMode!=="off"){
+
+    duplex=await startGenesisDuplexRuntime({
+      node,
+      mode:duplexMode,
+      host:HOST,
+      port:duplexPort,
+      key:config.key,
+      cert:config.cert,
+      identity,
+      trustedPeers,
+      endpoint:configuredSyncEndpoints[0],
+      runSync:blockSyncGuard,
+      intervalMs:SYNC_INTERVAL_MS,
+
+      onError:error=>console.error(
+        "Duplex network:",
+        error.message
+      )
+    })
+
+    console.log(
+      "DUPLEX runtime:",duplexMode
+    )
+  }
+
 } catch (startupError) {
   const cleanup = await Promise.allSettled([
+    Promise.resolve().then(()=>duplex?.close()),
     Promise.resolve().then(() => gossip?.close()),
     Promise.resolve().then(() => service?.close())
   ]);
@@ -167,7 +293,20 @@ console.log(`Trusted peer identities: ${trustedPeers.size}`);
 console.log(`Configured secure gossip peers: ${peers.length}`);
 console.log(`Data directory: ${DATA_DIR}`);
 console.log("Transport: TLS 1.3 + GENESIS Ed25519 mutual peer handshake + TLS exporter channel binding");
-console.log("HTTP fallback: disabled");
+console.log("HTTP fallback: disabled")
+
+console.log(
+  "Autonomous block propagation: enabled"
+)
+
+console.log(
+  "Block announcement retries: enabled"
+)
+
+console.log(
+  "Shared blockchain synchronization guard: enabled"
+)
+
 
 let shuttingDown = false;
 let syncTimer = null;
@@ -182,15 +321,31 @@ const syncCoordinator = new GenesisMultiPeerSync({
       endpoint,
       { identity, trustedPeers }
     ),
-  synchronize: (connection, peer, limits) =>
-    syncFromSecurePeer(
-      node,
-      connection,
-      {
-        ...limits,
-        maxBlocksPerSync: 128
+
+  synchronize:(connection,peer,limits)=>
+    blockSyncGuard(async()=>{
+
+      const before=
+        node.getStatus().lastBlockHash
+
+      const result=await syncFromSecurePeer(
+        node,connection,{
+          ...limits,
+          maxBlocksPerSync:128
+        }
+      )
+
+      const after=
+        node.getStatus().lastBlockHash
+
+      if(before!==after){
+
+        relayCommittedTip(peer.publicKeyHex)
       }
-    )
+
+      return result
+    })
+
 });
 
 function synchronize() {
@@ -252,6 +407,12 @@ async function requestMining() {
     console.log("Mining result:", result.status);
 
     if (result.status === "MINED") {
+
+      if(!shuttingDown){
+
+        relayCommittedTip()
+      }
+
       console.log("Block height:", result.block.header.index);
       console.log("Block hash:", result.block.blockHash);
       console.log("Transactions:", result.transactionsMined);
@@ -304,6 +465,7 @@ function shutdown(signal) {
     .then(() => service.close());
 
   shutdownPromise = Promise.allSettled([
+    Promise.resolve().then(()=>duplex?.close()),
     gossipClosure,
     serviceClosure,
     activeSync ?? Promise.resolve(),

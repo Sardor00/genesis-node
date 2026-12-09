@@ -33,3 +33,13 @@ Validation performed in the packaging environment: eight mocked control-loop tes
 - 81 passing consolidated regression tests.
 - Existing blockchain history preserved.
 - Production deployment verified at height 1575.
+
+## v0.1.4-alpha
+
+- Independent full-node mining integration.
+- Authenticated bidirectional block synchronization.
+- Autonomous block announcements and recovery.
+- Bounded duplex requests and synchronization.
+- Verified live autonomous mining at block 1996.
+- Existing consensus rules preserved.
+- Controlled trusted-peer admission retained.

@@ -1,3 +1,8 @@
+
+import {
+  parseBlockAnnouncement
+} from "./genesis-v4-block-announcement.mjs"
+
 import assert from "node:assert/strict";
 import { createSecurePeerServer } from "./genesis-v4-secure-peer-transport.mjs";
 import { createSecurePeerConnection } from "./genesis-v4-secure-peer-rpc.mjs";
@@ -12,7 +17,8 @@ function jsonObject(value) { return value && typeof value === "object" && !Array
 export function createGenesisSecurePeerService(node, {
   host = "127.0.0.1", port = 0, key, cert, identity, trustedPeers,
   maxConnections = 128, maxFrameBytes = 2 * 1024 * 1024,
-  onTransactionAnnouncement = () => ({ reason: "UNAVAILABLE" })
+  onTransactionAnnouncement = () => ({ reason: "UNAVAILABLE" }),
+  onBlockAnnouncement = () => ({ reason: "UNAVAILABLE" })
 } = {}) {
   assert(node?.initialized, "Initialize GENESIS node before starting secure peer service");
   assert(typeof onTransactionAnnouncement === "function");
@@ -144,6 +150,57 @@ export function createGenesisSecurePeerService(node, {
               announcements.delete(task);
             }
           }
+
+          if(method==="POST" &&
+             path==="/v1/messages/BLOCK_ANNOUNCE"){
+
+            let notice
+
+            try{
+
+              notice=parseBlockAnnouncement(body)
+
+            }catch{
+
+              return {
+                status:400,
+                body:{
+                  accepted:false,
+                  reason:"INVALID_ANNOUNCEMENT"
+                }
+              }
+            }
+
+            const result=onBlockAnnouncement({
+              ...notice,
+              fromPeerKey:peer.peerPublicKeyHex
+            })
+
+            const reason=result?.reason
+
+            const statuses={
+              QUEUED:202,
+              ALREADY_KNOWN:200,
+              DUPLICATE:202,
+              BUSY:429,
+              UNKNOWN_PEER_ENDPOINT:403,
+              CLOSED:503,
+              UNAVAILABLE:503
+            }
+
+            const status=
+              statuses[reason]??503
+
+            return {
+              status,
+              body:{
+                accepted:status===200 || status===202,
+                ...notice,
+                reason:reason??"UNAVAILABLE"
+              }
+            }
+          }
+
           if (method === "POST" && path === "/v1/messages/GET_TX") {
             if (!jsonObject(body) || Object.keys(body).sort().join(",") !== "chainId,messageType,payload,requestId,version" ||
               body.version !== 4 || body.chainId !== CHAIN_ID || body.messageType !== "GET_TX" ||
