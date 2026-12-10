@@ -88,15 +88,15 @@ jobs:
         run: |
           mkdir -p dist/wallet
           cp apps/wallet-android/app/build/outputs/apk/debug/app-debug.apk \
-            dist/wallet/GENESIS-Wallet-v0.2.0-alpha.apk
+            dist/wallet/GENESIS-Wallet-v0.2.1-alpha.apk
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose \
-            dist/wallet/GENESIS-Wallet-v0.2.0-alpha.apk
+            dist/wallet/GENESIS-Wallet-v0.2.1-alpha.apk
           cd dist/wallet
-          sha256sum GENESIS-Wallet-v0.2.0-alpha.apk \
-            > GENESIS-Wallet-v0.2.0-alpha.apk.sha256
+          sha256sum GENESIS-Wallet-v0.2.1-alpha.apk \
+            > GENESIS-Wallet-v0.2.1-alpha.apk.sha256
 
       - uses: actions/upload-artifact@v4
         with:
-          name: GENESIS-Wallet-Android-alpha
+          name: GENESIS-Wallet-Android-v021
           path: dist/wallet/
           if-no-files-found: error

@@ -19,10 +19,24 @@ public final class GenesisNetwork {
 
         public final String balance;
         public final long height;
+        public final String balanceUnits;
+        public final long confirmedNonce;
+        public final Long nextNonce;
+        public final int pendingCount;
 
-        Account(String balance,long height) {
+        Account(
+            String balance,long height,
+            String balanceUnits,
+            long confirmedNonce,
+            Long nextNonce,
+            int pendingCount
+        ) {
             this.balance=balance;
             this.height=height;
+            this.balanceUnits=balanceUnits;
+            this.confirmedNonce=confirmedNonce;
+            this.nextNonce=nextNonce;
+            this.pendingCount=pendingCount;
         }
     }
 
@@ -31,6 +45,25 @@ public final class GenesisNetwork {
     ) throws IOException {
 
         if (!ok) throw new IOException(message);
+    }
+
+    private static long safeInteger(Object v)
+        throws IOException {
+
+        check(
+            v instanceof Integer ||
+            v instanceof Long,
+            "Invalid integer"
+        );
+
+        long n=((Number)v).longValue();
+
+        check(
+            n>=0 && n<=9007199254740991L,
+            "Unsafe integer"
+        );
+
+        return n;
     }
 
     public static Account getAccount(
@@ -158,10 +191,53 @@ public final class GenesisNetwork {
                 "Invalid checkpoint"
             );
 
+            long confirmed = safeInteger(
+                json.get("confirmedNonce")
+            );
+
+            org.json.JSONArray pending =
+                json.getJSONArray("pendingNonces");
+
+            long previous = confirmed;
+
+            for (int i=0;i<pending.length();i++) {
+
+                long nonce = safeInteger(
+                    pending.get(i)
+                );
+
+                check(nonce>previous,
+                    "Invalid pending nonce");
+
+                previous=nonce;
+            }
+
+            Object next = json.get("nextNonce");
+
+            Long nextNonce=null;
+
+            if (pending.length()==0 &&
+                confirmed<9007199254740991L) {
+
+                nextNonce=safeInteger(next);
+
+                check(nextNonce==confirmed+1,
+                    "Invalid next nonce");
+
+            } else {
+
+                check(next==JSONObject.NULL,
+                    "Unexpected next nonce");
+            }
+
             return new Account(
                 new BigDecimal(value,8)
                     .toPlainString(),
-                height
+                height,
+                units,
+                confirmed,
+                nextNonce,
+                pending.length()
             );
 
         } finally {

@@ -50,6 +50,7 @@ public final class MainActivity extends Activity {
     private TextView addressLabel;
 
     private WalletStore store;
+    private GenesisPayment payments;
     private Properties wallet;
 
     private boolean busy = false;
@@ -71,6 +72,7 @@ public final class MainActivity extends Activity {
         );
 
         store = new WalletStore(this);
+        payments = new GenesisPayment(this);
 
         ScrollView scroll = new ScrollView(this);
 
@@ -202,7 +204,7 @@ public final class MainActivity extends Activity {
 
         label(
             panel,
-            "WALLET / V0.2.0 ALPHA",
+            "WALLET / V0.2.1 ALPHA",
             13,MUTED,true
         );
 
@@ -282,6 +284,16 @@ public final class MainActivity extends Activity {
             );
 
             button(
+                "Send GEN",
+                this::sendGEN
+            );
+
+            button(
+                "Inspect saved payment",
+                this::inspectPayment
+            );
+
+            button(
                 "Copy receiving address",
                 this::copyAddress
             );
@@ -308,7 +320,7 @@ public final class MainActivity extends Activity {
 
         label(
             panel,
-            "Sending is not enabled in this preview. " +
+            "Experimental payment preview. " +
             "Testnet GEN has no established monetary value.",
             13,MUTED,false
         );
@@ -535,6 +547,225 @@ public final class MainActivity extends Activity {
                 }
             );
         });
+    }
+
+    private void sendGEN() {
+
+        if(wallet==null) return;
+
+        LinearLayout form=new LinearLayout(this);
+
+        form.setOrientation(
+            LinearLayout.VERTICAL
+        );
+
+        form.setPadding(
+            dp(20),dp(10),dp(20),dp(10)
+        );
+
+        EditText recipient=new EditText(this);
+
+        recipient.setHint("TGEN4 recipient address");
+
+        recipient.setSingleLine(true);
+
+        recipient.setSaveEnabled(false);
+
+        form.addView(recipient);
+
+        EditText amount=new EditText(this);
+
+        amount.setHint("Amount in GEN");
+
+        amount.setInputType(
+            InputType.TYPE_CLASS_NUMBER |
+            InputType.TYPE_NUMBER_FLAG_DECIMAL
+        );
+
+        amount.setSaveEnabled(false);
+
+        form.addView(amount);
+
+        new AlertDialog.Builder(this)
+
+            .setTitle("Send testnet GEN")
+
+            .setMessage(
+                "Network fee: "+
+                GenesisPayment.FEE+" GEN"
+            )
+
+            .setView(form)
+
+            .setNegativeButton("Cancel",null)
+
+            .setPositiveButton("Review",(d,w)->{
+
+                String address=recipient.getText()
+                    .toString().trim();
+
+                String value=amount.getText()
+                    .toString().trim();
+
+                try {
+
+                    GenesisCrypto.validateAddress(
+                        address
+                    );
+
+                    String units=
+                        GenesisCrypto.parseGEN(value);
+
+                    if(units.equals("0"))
+                        throw new IllegalArgumentException();
+
+                } catch(Exception error) {
+
+                    status.setText(
+                        "Invalid recipient or amount"
+                    );
+
+                    return;
+                }
+
+                new AlertDialog.Builder(this)
+
+                    .setTitle("Confirm payment")
+
+                    .setMessage(
+                        "Recipient: "+address+"\n\n"+
+                        "Amount: "+value+" GEN\n"+
+                        "Fee: "+GenesisPayment.FEE+
+                        " GEN\n\n"+
+                        "Check the full recipient address."
+                    )
+
+                    .setNegativeButton("Cancel",null)
+
+                    .setPositiveButton(
+                        "Authorize payment",
+                        (dialog,which)->askPassword(
+                            false,password->{
+
+                                Properties current=wallet;
+
+                                runJob(
+                                    "Signing and saving payment...",
+
+                                    ()->{
+
+                                        try {
+
+                                            return payments.prepare(
+                                                current,password,
+                                                address,value
+                                            );
+
+                                        } finally {
+
+                                            Arrays.fill(
+                                                password,'\0'
+                                            );
+                                        }
+                                    },
+
+                                    saved->{
+
+                                        status.setText(
+                                            "Signed payment saved locally"
+                                        );
+
+                                        reviewSaved(saved);
+                                    }
+                                );
+                            }
+                        )
+                    ).show();
+
+            }).show();
+    }
+
+    private void inspectPayment() {
+
+        if(!payments.hasSavedPayment()) {
+
+            status.setText("No locally saved payment");
+
+            return;
+        }
+
+        runJob(
+            "Reading saved payment...",
+            payments::load,
+            this::reviewSaved
+        );
+    }
+
+    private void reviewSaved(
+        GenesisPayment.Saved saved
+    ) {
+
+        if(wallet==null ||
+            !saved.sender.equals(
+                wallet.getProperty("address")
+            )) {
+
+            status.setText(
+                "Saved payment does not match this wallet"
+            );
+
+            return;
+        }
+
+        new AlertDialog.Builder(this)
+
+            .setTitle("Saved signed payment")
+
+            .setMessage(
+                "Recipient: "+saved.recipient+
+                "\n\nAmount: "+saved.amount+
+                " GEN\nFee: "+saved.fee+
+                " GEN\nNonce: "+saved.nonce+
+                "\n\nTransaction ID:\n"+saved.id+
+                "\n\nOnly this exact signed payment "+
+                "will be submitted."
+            )
+
+            .setNegativeButton("Close",null)
+
+            .setNeutralButton(
+                "Copy ID",
+                (d,w)->{
+
+                    android.content.ClipboardManager cb=
+                        (android.content.ClipboardManager)
+                        getSystemService(CLIPBOARD_SERVICE);
+
+                    cb.setPrimaryClip(
+                        ClipData.newPlainText(
+                            "Transaction ID",saved.id
+                        )
+                    );
+                }
+            )
+
+            .setPositiveButton(
+                "Broadcast",
+                (d,w)->runJob(
+                    "Submitting saved payment...",
+                    ()->payments.broadcast(saved),
+                    result->new AlertDialog.Builder(this)
+                        .setTitle("Payment result")
+                        .setMessage(
+                            result+"\n\nTransaction ID:\n"+
+                            saved.id+
+                            "\n\nCheck the explorer before "+
+                            "creating another payment."
+                        )
+                        .setPositiveButton("OK",null)
+                        .show()
+                )
+            ).show();
     }
 
     private void refresh() {
