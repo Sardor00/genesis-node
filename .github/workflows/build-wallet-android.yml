@@ -31,15 +31,54 @@ jobs:
       - name: Install Android SDK
         run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0'
 
+      - name: Cache cryptographic dependency
+        uses: actions/cache@v4
+        with:
+          path: apps/wallet-android/app/libs
+          key: genesis-bcprov-1.87-${{ hashFiles('apps/wallet-android/bcprov.sha256') }}
+
       - name: Verify cryptographic dependency
         working-directory: apps/wallet-android
         run: |
+          set -euo pipefail
+
           mkdir -p app/libs
           cd app/libs
-          curl -fSs --max-time 120 \
-            https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk15to18/1.87/bcprov-jdk15to18-1.87.jar \
-            -o bcprov-jdk15to18-1.87.jar
-          sha256sum -c ../../bcprov.sha256
+
+          NAME="bcprov-jdk15to18-1.87.jar"
+
+          if sha256sum -c ../../bcprov.sha256
+          then
+            echo "PASS: Cached dependency verified"
+            exit 0
+          fi
+
+          rm -f "$NAME" "$NAME.tmp"
+
+          for HOST in repo.maven.apache.org repo1.maven.org
+          do
+            echo "Downloading from $HOST"
+
+            URL="https://$HOST/maven2/org/bouncycastle/bcprov-jdk15to18/1.87/$NAME"
+
+            if curl -fSsL --retry 3 --retry-delay 10 --retry-max-time 120 --max-time 45 "$URL" -o "$NAME.tmp"
+            then
+              mv "$NAME.tmp" "$NAME"
+
+              if sha256sum -c ../../bcprov.sha256
+              then
+                echo "PASS: Cryptographic dependency verified"
+                exit 0
+              fi
+
+              rm -f "$NAME"
+            fi
+
+            rm -f "$NAME.tmp"
+          done
+
+          echo "ERROR: Dependency download unavailable or checksum mismatch"
+          exit 1
 
       - name: Build Android wallet
         working-directory: apps/wallet-android
