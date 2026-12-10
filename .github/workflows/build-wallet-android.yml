@@ -118,23 +118,37 @@ jobs:
 
           exit 1
 
-      - name: Build Android wallet
+      - name: Build unsigned release APK
         working-directory: apps/wallet-android
-        run: gradle --no-daemon :app:assembleDebug
+        run: gradle --no-daemon :app:assembleRelease
 
-      - name: Verify and package APK
+      - name: Align and package unsigned APK
         run: |
+          set -euo pipefail
+
           mkdir -p dist/wallet
-          cp apps/wallet-android/app/build/outputs/apk/debug/app-debug.apk \
-            dist/wallet/GENESIS-Wallet-v0.2.2-alpha.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose \
-            dist/wallet/GENESIS-Wallet-v0.2.2-alpha.apk
+
+          INPUT="apps/wallet-android/app/build/outputs/apk/release/app-release-unsigned.apk"
+
+          OUTPUT="dist/wallet/GENESIS-Wallet-v0.3.0-alpha-UNSIGNED.apk"
+
+          test -s "$INPUT"
+
+          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -f 4 "$INPUT" "$OUTPUT"
+
+          "$ANDROID_HOME/build-tools/34.0.0/zipalign" -c 4 "$OUTPUT"
+
+          git rev-parse HEAD > dist/wallet/SOURCE-COMMIT.txt
+
           cd dist/wallet
-          sha256sum GENESIS-Wallet-v0.2.2-alpha.apk \
-            > GENESIS-Wallet-v0.2.2-alpha.apk.sha256
+
+          sha256sum GENESIS-Wallet-v0.3.0-alpha-UNSIGNED.apk > SHA256SUMS
+
+          echo "PASS: Unsigned release APK prepared"
+          echo "Signing must be performed locally"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: GENESIS-Wallet-Android-v022
+          name: GENESIS-Wallet-v030-UNSIGNED
           path: dist/wallet/
           if-no-files-found: error
