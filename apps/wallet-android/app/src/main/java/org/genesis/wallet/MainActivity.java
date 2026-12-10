@@ -1,0 +1,752 @@
+package org.genesis.wallet;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+
+import android.os.Bundle;
+import android.content.*;
+import android.net.Uri;
+
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+
+import android.text.InputType;
+import android.text.Editable;
+
+import android.view.View;
+import android.view.WindowManager;
+
+import android.widget.*;
+
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.Consumer;
+
+public final class MainActivity extends Activity {
+
+    private static final int BG =
+        Color.rgb(8,13,24);
+
+    private static final int CARD =
+        Color.rgb(20,34,56);
+
+    private static final int CYAN =
+        Color.rgb(84,217,255);
+
+    private static final int MUTED =
+        Color.rgb(148,163,184);
+
+    private static final int IMPORT = 301;
+    private static final int EXPORT = 302;
+
+    private static final ExecutorService worker =
+        Executors.newSingleThreadExecutor();
+
+    private LinearLayout panel;
+    private TextView status;
+    private TextView balance;
+    private TextView addressLabel;
+
+    private WalletStore store;
+    private Properties wallet;
+
+    private boolean busy = false;
+
+    private int dp(int n) {
+        return Math.round(
+            n*getResources()
+                .getDisplayMetrics().density
+        );
+    }
+
+    @Override
+    public void onCreate(Bundle saved) {
+
+        super.onCreate(saved);
+
+        getWindow().addFlags(
+            WindowManager.LayoutParams.FLAG_SECURE
+        );
+
+        store = new WalletStore(this);
+
+        ScrollView scroll = new ScrollView(this);
+
+        scroll.setFillViewport(true);
+
+        panel = new LinearLayout(this);
+        panel.setOrientation(
+            LinearLayout.VERTICAL
+        );
+
+        panel.setBackgroundColor(BG);
+
+        panel.setPadding(
+            dp(22),dp(24),dp(22),dp(24)
+        );
+
+        scroll.addView(panel);
+
+        scroll.setOnApplyWindowInsetsListener(
+            (view,insets)->{
+
+                view.setPadding(
+                    insets.getSystemWindowInsetLeft(),
+                    insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(),
+                    insets.getSystemWindowInsetBottom()
+                );
+
+                return insets.consumeSystemWindowInsets();
+            }
+        );
+
+        setContentView(scroll);
+
+        try {
+
+            if (store.exists())
+                wallet=store.load();
+
+            render();
+
+        } catch(Exception e) {
+
+            render();
+
+            status.setText(
+                "Stored wallet could not be read. " +
+                "Existing files have been preserved."
+            );
+        }
+    }
+
+    private GradientDrawable background(
+        int color,int radius
+    ) {
+
+        GradientDrawable bg =
+            new GradientDrawable();
+
+        bg.setColor(color);
+        bg.setCornerRadius(dp(radius));
+
+        return bg;
+    }
+
+    private TextView label(
+        LinearLayout parent,
+        String text,int size,int color,
+        boolean bold
+    ) {
+
+        TextView v=new TextView(this);
+
+        v.setText(text);
+        v.setTextSize(size);
+        v.setTextColor(color);
+
+        v.setPadding(
+            0,dp(5),0,dp(12)
+        );
+
+        if(bold)
+            v.setTypeface(
+                Typeface.DEFAULT,
+                Typeface.BOLD
+            );
+
+        parent.addView(v);
+
+        return v;
+    }
+
+    private void button(
+        String title,Runnable action
+    ) {
+
+        Button b = new Button(this);
+
+        b.setText(title);
+        b.setAllCaps(false);
+        b.setTextSize(16);
+        b.setTextColor(Color.WHITE);
+
+        b.setBackground(
+            background(CARD,12)
+        );
+
+        LinearLayout.LayoutParams lp =
+            new LinearLayout.LayoutParams(
+                -1,dp(54)
+            );
+
+        lp.setMargins(0,0,0,dp(10));
+
+        panel.addView(b,lp);
+
+        b.setOnClickListener(v->{
+
+            if (!busy) action.run();
+
+        });
+    }
+
+    private void render() {
+
+        panel.removeAllViews();
+
+        label(panel,"GENESIS",32,CYAN,true);
+
+        label(
+            panel,
+            "WALLET / V0.2.0 ALPHA",
+            13,MUTED,true
+        );
+
+        label(
+            panel,
+            "GENESIS V4 TESTNET",
+            12,CYAN,true
+        );
+
+        LinearLayout card =
+            new LinearLayout(this);
+
+        card.setOrientation(
+            LinearLayout.VERTICAL
+        );
+
+        card.setPadding(
+            dp(18),dp(18),dp(18),dp(18)
+        );
+
+        card.setBackground(
+            background(CARD,18)
+        );
+
+        LinearLayout.LayoutParams cp =
+            new LinearLayout.LayoutParams(-1,-2);
+
+        cp.setMargins(0,0,0,dp(18));
+
+        panel.addView(card,cp);
+
+        label(
+            card,
+            "CONFIRMED BALANCE",
+            12,MUTED,true
+        );
+
+        balance=label(
+            card,"-- GEN",28,CYAN,true
+        );
+
+        addressLabel=label(
+            card,
+            wallet==null ?
+                "No wallet loaded" :
+                wallet.getProperty("address"),
+            13,Color.WHITE,false
+        );
+
+        addressLabel.setTextIsSelectable(true);
+
+        status=label(
+            panel,
+            wallet==null ?
+                "Create or import a wallet" :
+                "Wallet loaded. Refresh balance.",
+            14,MUTED,false
+        );
+
+        if(wallet==null && !store.exists()) {
+
+            button(
+                "Create encrypted wallet",
+                this::create
+            );
+
+            button(
+                "Import encrypted backup",
+                this::importWallet
+            );
+
+        } else if(wallet!=null) {
+
+            button(
+                "Refresh live balance",
+                this::refresh
+            );
+
+            button(
+                "Copy receiving address",
+                this::copyAddress
+            );
+
+            button(
+                "Export encrypted backup",
+                this::exportWallet
+            );
+        }
+
+        label(
+            panel,
+            "Private keys are encrypted locally. " +
+            "Your wallet password is required for recovery.",
+            14,MUTED,false
+        );
+
+        label(
+            panel,
+            "Back up your encrypted wallet before receiving GEN. " +
+            "If you lose the wallet and its backup, recovery may be impossible.",
+            14,MUTED,false
+        );
+
+        label(
+            panel,
+            "Sending is not enabled in this preview. " +
+            "Testnet GEN has no established monetary value.",
+            13,MUTED,false
+        );
+    }
+
+    private <T> void runJob(
+        String message,
+        Callable<T> task,
+        Consumer<T> success
+    ) {
+
+        if(busy) return;
+
+        busy=true;
+        status.setText(message);
+
+        worker.execute(()->{
+
+            try {
+
+                T result=task.call();
+
+                runOnUiThread(()->{
+
+                    if(isDestroyed()||isFinishing())
+                        return;
+
+                    busy=false;
+
+                    success.accept(result);
+                });
+
+            } catch(Exception e) {
+
+                runOnUiThread(()->{
+
+                    if(isDestroyed()||isFinishing())
+                        return;
+
+                    busy=false;
+
+                    status.setText(
+                        "Operation unsuccessful. " +
+                        "Check password, storage or network."
+                    );
+                });
+            }
+        });
+    }
+
+    private EditText passwordField(
+        String hint
+    ) {
+
+        EditText input=new EditText(this);
+
+        input.setHint(hint);
+
+        input.setInputType(
+            InputType.TYPE_CLASS_TEXT |
+            InputType.TYPE_TEXT_VARIATION_PASSWORD
+        );
+
+        input.setSaveEnabled(false);
+
+        input.setImportantForAutofill(
+            View.IMPORTANT_FOR_AUTOFILL_NO
+        );
+
+        return input;
+    }
+
+    private char[] passwordChars(EditText input) {
+
+        Editable text=input.getText();
+
+        char[] result=new char[text.length()];
+
+        text.getChars(
+            0,text.length(),result,0
+        );
+
+        text.clear();
+
+        return result;
+    }
+
+    private void askPassword(
+        boolean creating,
+        Consumer<char[]> action
+    ) {
+
+        LinearLayout layout =
+            new LinearLayout(this);
+
+        layout.setOrientation(
+            LinearLayout.VERTICAL
+        );
+
+        layout.setPadding(
+            dp(20),dp(10),dp(20),dp(10)
+        );
+
+        EditText first=passwordField(
+            "Wallet password"
+        );
+
+        layout.addView(first);
+
+        EditText confirm=passwordField(
+            "Confirm password"
+        );
+
+        if(creating) layout.addView(confirm);
+
+        AlertDialog dialog =
+            new AlertDialog.Builder(this)
+
+            .setTitle(
+                creating ?
+                    "Create GENESIS wallet" :
+                    "Unlock encrypted backup"
+            )
+
+            .setMessage(
+                creating ?
+                    "Use a strong password of at least 12 characters." :
+                    "Enter the original backup password."
+            )
+
+            .setView(layout)
+
+            .setNegativeButton("Cancel",null)
+
+            .setPositiveButton("Continue",null)
+
+            .create();
+
+        dialog.getWindow();
+
+        dialog.setOnShowListener(d->{
+
+            dialog.getWindow().addFlags(
+                WindowManager.LayoutParams.FLAG_SECURE
+            );
+
+            dialog.getButton(
+                AlertDialog.BUTTON_POSITIVE
+            ).setOnClickListener(v->{
+
+                char[] p=passwordChars(first);
+
+                char[] q=passwordChars(confirm);
+
+                boolean valid =
+                    !creating ||
+                    (p.length>=12 &&
+                     Arrays.equals(p,q));
+
+                Arrays.fill(q,'\0');
+
+                if(!valid) {
+
+                    Arrays.fill(p,'\0');
+
+                    first.setError(
+                        "Passwords must match and contain 12+ characters"
+                    );
+
+                    return;
+                }
+
+                dialog.dismiss();
+
+                action.accept(p);
+            });
+        });
+
+        dialog.setOnDismissListener(d->{
+
+            first.getText().clear();
+            confirm.getText().clear();
+        });
+
+        dialog.show();
+    }
+
+    private void create() {
+
+        if(store.exists()) return;
+
+        askPassword(true,password->{
+
+            runJob(
+                "Creating encrypted wallet...",
+
+                ()->{
+
+                    try {
+
+                        Properties p =
+                            GenesisVault.create(
+                                password
+                            );
+
+                        store.saveNew(p);
+
+                        return p;
+
+                    } finally {
+
+                        Arrays.fill(password,'\0');
+                    }
+                },
+
+                p->{
+
+                    wallet=p;
+                    render();
+
+                    status.setText(
+                        "Wallet created. Export your backup now."
+                    );
+                }
+            );
+        });
+    }
+
+    private void refresh() {
+
+        if(wallet==null) return;
+
+        String address =
+            wallet.getProperty("address");
+
+        balance.setText("-- GEN");
+
+        runJob(
+            "Connecting to GENESIS...",
+
+            ()->GenesisNetwork.getAccount(
+                address
+            ),
+
+            account->{
+
+                balance.setText(
+                    account.balance+" GEN"
+                );
+
+                status.setText(
+                    "Account reported by GENESIS API " +
+                    "| Height "+account.height
+                );
+            }
+        );
+    }
+
+    private void copyAddress() {
+
+        if(wallet==null) return;
+
+        android.content.ClipboardManager clipboard =
+            (android.content.ClipboardManager)
+            getSystemService(CLIPBOARD_SERVICE);
+
+        clipboard.setPrimaryClip(
+            ClipData.newPlainText(
+                "GENESIS address",
+                wallet.getProperty("address")
+            )
+        );
+
+        status.setText(
+            "Public receiving address copied"
+        );
+    }
+
+    private void exportWallet() {
+
+        if(wallet==null) return;
+
+        Intent intent =
+            new Intent(
+                Intent.ACTION_CREATE_DOCUMENT
+            );
+
+        intent.addCategory(
+            Intent.CATEGORY_OPENABLE
+        );
+
+        intent.setType("application/json");
+
+        intent.putExtra(
+            Intent.EXTRA_TITLE,
+            "GENESIS-encrypted-wallet.json"
+        );
+
+        startActivityForResult(
+            intent,EXPORT
+        );
+    }
+
+    private void importWallet() {
+
+        if(store.exists()) return;
+
+        Intent intent =
+            new Intent(
+                Intent.ACTION_OPEN_DOCUMENT
+            );
+
+        intent.addCategory(
+            Intent.CATEGORY_OPENABLE
+        );
+
+        intent.setType("application/json");
+
+        startActivityForResult(
+            intent,IMPORT
+        );
+    }
+
+    @Override
+    protected void onActivityResult(
+        int request,int result,Intent data
+    ) {
+
+        super.onActivityResult(
+            request,result,data
+        );
+
+        if(result!=RESULT_OK ||
+            data==null ||
+            data.getData()==null)
+            return;
+
+        Uri uri=data.getData();
+
+        if(request==EXPORT && wallet!=null) {
+
+            Properties current=wallet;
+
+            runJob(
+                "Exporting encrypted backup...",
+
+                ()->{
+
+                    byte[] encoded =
+                        WalletStore.encode(current);
+
+                    try(OutputStream out=
+                        getContentResolver()
+                            .openOutputStream(uri,"wt")
+                    ) {
+
+                        if(out==null)
+                            throw new IOException(
+                                "Backup destination unavailable"
+                            );
+
+                        out.write(encoded);
+                        out.flush();
+                    }
+
+                    return true;
+                },
+
+                ok->status.setText(
+                    "Encrypted backup exported. Keep it safe."
+                )
+            );
+
+        } else if(request==IMPORT && !store.exists()) {
+
+            runJob(
+                "Reading encrypted backup...",
+
+                ()->{
+
+                    try(InputStream in=
+                        getContentResolver()
+                            .openInputStream(uri)
+                    ) {
+
+                        if(in==null)
+                            throw new IOException(
+                                "Backup unavailable"
+                            );
+
+                        return WalletStore.decode(
+                            WalletStore.readBounded(in)
+                        );
+                    }
+                },
+
+                imported->askPassword(
+                    false,password->{
+
+                        runJob(
+                            "Verifying encrypted wallet...",
+
+                            ()->{
+
+                                byte[] seed=null;
+
+                                try {
+
+                                    seed=GenesisVault.unlock(
+                                        imported,password
+                                    );
+
+                                    store.saveNew(imported);
+
+                                    return imported;
+
+                                } finally {
+
+                                    Arrays.fill(password,'\0');
+
+                                    if(seed!=null)
+                                        Arrays.fill(seed,(byte)0);
+                                }
+                            },
+
+                            p->{
+
+                                wallet=p;
+                                render();
+
+                                status.setText(
+                                    "Encrypted wallet restored"
+                                );
+                            }
+                        );
+                    }
+                )
+            );
+        }
+    }
+}
