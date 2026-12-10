@@ -204,7 +204,7 @@ public final class MainActivity extends Activity {
 
         label(
             panel,
-            "WALLET / V0.2.1 ALPHA",
+            "WALLET / V0.2.2 ALPHA",
             13,MUTED,true
         );
 
@@ -291,6 +291,16 @@ public final class MainActivity extends Activity {
             button(
                 "Inspect saved payment",
                 this::inspectPayment
+            );
+
+            button(
+                "Receive GEN / QR code",
+                this::receiveQR
+            );
+
+            button(
+                "Transaction history",
+                this::showHistory
             );
 
             button(
@@ -795,6 +805,282 @@ public final class MainActivity extends Activity {
                     "| Height "+account.height
                 );
             }
+        );
+    }
+
+    private void receiveQR() {
+
+        if(wallet==null) return;
+
+        String address=wallet.getProperty("address");
+
+        try {
+
+            LinearLayout content=
+                new LinearLayout(this);
+
+            content.setOrientation(
+                LinearLayout.VERTICAL
+            );
+
+            content.setPadding(
+                dp(20),dp(12),dp(20),dp(12)
+            );
+
+            ImageView image=new ImageView(this);
+
+            image.setImageBitmap(
+                GenesisQR.encode(address)
+            );
+
+            image.setScaleType(
+                ImageView.ScaleType.FIT_CENTER
+            );
+
+            content.addView(
+                image,
+                new LinearLayout.LayoutParams(
+                    -1,dp(250)
+                )
+            );
+
+            TextView text=label(
+                content,address,
+                13,Color.WHITE,false
+            );
+
+            text.setTextIsSelectable(true);
+
+            label(
+                content,
+                "GENESIS V4 TESTNET ONLY",
+                13,CYAN,true
+            );
+
+            AlertDialog dialog=
+                new AlertDialog.Builder(this)
+                    .setTitle("Receive GEN")
+                    .setView(content)
+                    .setNegativeButton("Close",null)
+                    .setPositiveButton(
+                        "Copy address",
+                        (d,w)->copyAddress()
+                    ).create();
+
+            dialog.show();
+
+            dialog.getWindow().addFlags(
+                WindowManager.LayoutParams.FLAG_SECURE
+            );
+
+        } catch(Exception error) {
+
+            status.setText(
+                "Unable to generate receiving QR"
+            );
+        }
+    }
+
+    private void showHistory() {
+
+        if(wallet==null) return;
+
+        String address=wallet.getProperty("address");
+
+        runJob(
+            "Loading confirmed transactions...",
+            ()->GenesisHistory.fetch(address),
+            history->renderHistory(history,address)
+        );
+    }
+
+    private void renderHistory(
+        GenesisHistory.Result history,
+        String address
+    ) {
+
+        ScrollView scroll=new ScrollView(this);
+
+        LinearLayout list=new LinearLayout(this);
+
+        list.setOrientation(
+            LinearLayout.VERTICAL
+        );
+
+        list.setPadding(
+            dp(20),dp(12),dp(20),dp(12)
+        );
+
+        scroll.addView(list);
+
+        label(
+            list,
+            "Snapshot height: "+history.height,
+            14,CYAN,true
+        );
+
+        label(
+            list,
+            "Exported: "+history.exportedAt+
+            "\nLatest 20 confirmed transfers. "+
+            "Pending payments and mining rewards "+
+            "are not included.",
+            12,MUTED,false
+        );
+
+        if(history.entries.isEmpty()) {
+
+            label(
+                list,
+                "No confirmed transfers found.",
+                16,Color.WHITE,false
+            );
+        }
+
+        try {
+
+            for(org.json.JSONObject tx:
+                history.entries) {
+
+                String sender=tx.getString("sender");
+
+                String recipient=
+                    tx.getString("recipient");
+
+                boolean outgoing=
+                    address.equals(sender);
+
+                boolean self=
+                    outgoing &&
+                    address.equals(recipient);
+
+                String direction=self
+                    ? "SELF TRANSFER"
+                    : outgoing ? "SENT" : "RECEIVED";
+
+                String sign=self
+                    ? "" : outgoing ? "-" : "+";
+
+                String value=GenesisHistory.formatGEN(
+                    tx.get("amountUnits")
+                );
+
+                String fee=GenesisHistory.formatGEN(
+                    tx.get("feeUnits")
+                );
+
+                String id=tx.getString("id");
+
+                long block=tx.getLong("blockHeight");
+
+                LinearLayout card=
+                    new LinearLayout(this);
+
+                card.setOrientation(
+                    LinearLayout.VERTICAL
+                );
+
+                card.setPadding(
+                    dp(14),dp(14),dp(14),dp(14)
+                );
+
+                card.setBackground(
+                    background(CARD,12)
+                );
+
+                LinearLayout.LayoutParams lp=
+                    new LinearLayout.LayoutParams(
+                        -1,-2
+                    );
+
+                lp.setMargins(
+                    0,0,0,dp(12)
+                );
+
+                list.addView(card,lp);
+
+                label(
+                    card,
+                    direction+"  "+sign+value+" GEN",
+                    19,outgoing
+                        ? Color.WHITE
+                        : Color.rgb(74,222,128),
+                    true
+                );
+
+                label(
+                    card,
+                    "Block #"+block+
+                    "\nConfirmations at snapshot: "+
+                    (history.height-block+1),
+                    13,MUTED,false
+                );
+
+                label(
+                    card,
+                    (outgoing?"To: ":"From: ")+
+                    (outgoing?recipient:sender),
+                    12,Color.WHITE,false
+                );
+
+                label(
+                    card,
+                    "Transaction fee: "+fee+" GEN",
+                    12,MUTED,false
+                );
+
+                TextView txId=label(
+                    card,id,12,CYAN,false
+                );
+
+                txId.setTextIsSelectable(true);
+
+                Button copy=new Button(this);
+
+                copy.setText(
+                    "Copy transaction ID"
+                );
+
+                copy.setAllCaps(false);
+
+                copy.setOnClickListener(v->{
+
+                    android.content.ClipboardManager cb=
+                        (android.content.ClipboardManager)
+                        getSystemService(CLIPBOARD_SERVICE);
+
+                    cb.setPrimaryClip(
+                        ClipData.newPlainText(
+                            "GENESIS transaction ID",id
+                        )
+                    );
+                });
+
+                card.addView(copy);
+            }
+
+        } catch(Exception error) {
+
+            status.setText("Invalid history records");
+
+            return;
+        }
+
+        status.setText(
+            "History loaded at height "+history.height
+        );
+
+        AlertDialog dialog=
+            new AlertDialog.Builder(this)
+                .setTitle("GENESIS Activity")
+                .setView(scroll)
+                .setPositiveButton("Close",null)
+                .create();
+
+        dialog.show();
+
+        dialog.getWindow().addFlags(
+            WindowManager.LayoutParams.FLAG_SECURE
         );
     }
 

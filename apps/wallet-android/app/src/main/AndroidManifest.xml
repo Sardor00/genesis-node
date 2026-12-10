@@ -4,7 +4,7 @@
         android:name="android.permission.INTERNET" />
 
     <application
-        android:label="GENESIS Wallet Preview"
+        android:label="GENESIS Wallet Activity"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:allowBackup="false"
         android:usesCleartextTraffic="false"

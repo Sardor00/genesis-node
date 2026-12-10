@@ -80,6 +80,44 @@ jobs:
           echo "ERROR: Dependency download unavailable or checksum mismatch"
           exit 1
 
+      - name: Verify QR dependency
+        working-directory: apps/wallet-android/app/libs
+        run: |
+          set -euo pipefail
+
+          NAME="core-3.5.3.jar"
+
+          if sha256sum -c ../../zxing.sha256
+          then
+            exit 0
+          fi
+
+          rm -f "$NAME" "$NAME.tmp"
+
+          for HOST in repo.maven.apache.org repo1.maven.org
+          do
+
+            URL="https://$HOST/maven2/com/google/zxing/core/3.5.3/$NAME"
+
+            if curl -fSs --retry 3 --retry-delay 10 --max-time 60 "$URL" -o "$NAME.tmp"
+            then
+
+              mv "$NAME.tmp" "$NAME"
+
+              if sha256sum -c ../../zxing.sha256
+              then
+                echo "PASS: QR dependency verified"
+                exit 0
+              fi
+
+              rm -f "$NAME"
+
+            fi
+
+          done
+
+          exit 1
+
       - name: Build Android wallet
         working-directory: apps/wallet-android
         run: gradle --no-daemon :app:assembleDebug
@@ -88,15 +126,15 @@ jobs:
         run: |
           mkdir -p dist/wallet
           cp apps/wallet-android/app/build/outputs/apk/debug/app-debug.apk \
-            dist/wallet/GENESIS-Wallet-v0.2.1-alpha.apk
+            dist/wallet/GENESIS-Wallet-v0.2.2-alpha.apk
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose \
-            dist/wallet/GENESIS-Wallet-v0.2.1-alpha.apk
+            dist/wallet/GENESIS-Wallet-v0.2.2-alpha.apk
           cd dist/wallet
-          sha256sum GENESIS-Wallet-v0.2.1-alpha.apk \
-            > GENESIS-Wallet-v0.2.1-alpha.apk.sha256
+          sha256sum GENESIS-Wallet-v0.2.2-alpha.apk \
+            > GENESIS-Wallet-v0.2.2-alpha.apk.sha256
 
       - uses: actions/upload-artifact@v4
         with:
-          name: GENESIS-Wallet-Android-v021
+          name: GENESIS-Wallet-Android-v022
           path: dist/wallet/
           if-no-files-found: error
