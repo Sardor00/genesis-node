@@ -13,7 +13,7 @@ import javax.net.ssl.HttpsURLConnection;
 public final class GenesisNetwork {
 
     public static final String ORIGIN =
-        "https://reef-commit-jumping-nowhere.trycloudflare.com"\;
+        "https://reef-commit-jumping-nowhere.trycloudflare.com";
 
     public static final class Account {
 
