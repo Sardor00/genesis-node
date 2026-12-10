@@ -58,15 +58,32 @@ assert(
 
 if(duplexMode==="connect"){
 
-  assert.equal(
-    configuredSyncEndpoints.length,1,
-    "Exactly one duplex endpoint required"
+  assert(
+    configuredSyncEndpoints.length>=1 &&
+    configuredSyncEndpoints.length<=4,
+    "One to four duplex endpoints required"
   )
 }
 
 const syncEndpoints=duplexMode==="connect"
   ?[]
   :configuredSyncEndpoints
+
+const duplexAdmissionMode=
+  process.env.GENESIS_DUPLEX_ADMISSION_MODE??"trusted"
+
+assert(
+  ["trusted","permissionless"].includes(
+    duplexAdmissionMode
+  ),
+  "Invalid duplex admission mode"
+)
+
+assert(
+  duplexMode==="listen" ||
+  duplexAdmissionMode==="trusted",
+  "Permissionless admission requires listen mode"
+)
 
 const duplexPort=Number(
   process.env.GENESIS_DUPLEX_PORT??"0"
@@ -231,19 +248,29 @@ try {
     duplex=await startGenesisDuplexRuntime({
       node,
       mode:duplexMode,
+      admissionMode:duplexAdmissionMode,
       host:HOST,
       port:duplexPort,
       key:config.key,
       cert:config.cert,
       identity,
       trustedPeers,
-      endpoint:configuredSyncEndpoints[0],
+      endpoints:configuredSyncEndpoints,
       runSync:blockSyncGuard,
       intervalMs:SYNC_INTERVAL_MS,
 
       onError:error=>console.error(
         "Duplex network:",
-        error.message
+        error instanceof AggregateError
+          ? {
+              message:error.message,
+              causes:error.errors.map(cause=>({
+                name:cause.name,
+                message:cause.message,
+                code:cause.code
+              }))
+            }
+          :error.message
       )
     })
 

@@ -30,7 +30,8 @@ export function createSecurePeerConnection(socket, {
   maxFrameBytes = MAX_FRAME_BYTES,
   requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
   maxPending = DEFAULT_MAX_PENDING,
-  maxInbound = DEFAULT_MAX_INBOUND
+  maxInbound = DEFAULT_MAX_INBOUND,
+  resourceLimits = null
 } = {}) {
   assert(socket && typeof socket.write === "function", "TLS socket required");
   assert.equal(socket.getProtocol?.(), "TLSv1.3", "GENESIS secure RPC requires TLS 1.3");
@@ -41,6 +42,46 @@ export function createSecurePeerConnection(socket, {
     assert(Number.isSafeInteger(value) && value > 0, `Invalid ${name}`);
   }
   assert(maxFrameBytes <= MAX_FRAME_BYTES, "Configured frame limit exceeds protocol maximum");
+
+  if(resourceLimits!==null){
+
+    assert(
+      resourceLimits &&
+      typeof resourceLimits==="object"
+    )
+
+    for(const name of [
+      "idleTimeoutMs",
+      "frameTimeoutMs",
+      "writeTimeoutMs",
+      "maxQueuedWriteBytes"
+    ]){
+
+      assert(
+        Number.isSafeInteger(resourceLimits[name]) &&
+        resourceLimits[name]>0,
+        "Invalid resource limit: "+name
+      )
+    }
+
+    assert(
+      resourceLimits.maxQueuedWriteBytes>=maxFrameBytes+4
+    )
+
+    assert(
+      resourceLimits.allowBytes===undefined ||
+      typeof resourceLimits.allowBytes==="function",
+      "Invalid RPC byte budget"
+    )
+
+    resourceLimits=Object.freeze({...resourceLimits})
+  }
+
+  let idleTimer=null
+  let frameTimer=null
+  let queuedWriteBytes=0
+
+  const outstandingWrites=new Set()
 
   const pending = new Map();
   let buffer = Buffer.alloc(0);
@@ -59,11 +100,152 @@ export function createSecurePeerConnection(socket, {
       entry.reject(fatalError);
     }
     pending.clear();
+
+    clearTimeout(idleTimer)
+    clearTimeout(frameTimer)
+
+    idleTimer=null
+    frameTimer=null
+
+    for(const finish of [...outstandingWrites]){
+
+      finish(fatalError)
+    }
   };
+
+  function terminateResource(message){
+
+    const error=new Error(message)
+
+    failAll(error)
+
+    socket.destroy()
+
+    return error
+  }
+
+  function refreshIdle(){
+
+    if(!resourceLimits || closed)return
+
+    clearTimeout(idleTimer)
+
+    idleTimer=setTimeout(()=>{
+
+      terminateResource(
+        "Secure RPC idle deadline exceeded"
+      )
+
+    },resourceLimits.idleTimeoutMs)
+
+    idleTimer.unref?.()
+  }
+
+  function clearFrameDeadline(){
+
+    clearTimeout(frameTimer)
+
+    frameTimer=null
+  }
+
+  function updateFrameDeadline(){
+
+    if(!resourceLimits || closed)return
+
+    if(expectedLength===null && buffer.length===0){
+
+      clearFrameDeadline()
+
+      return
+    }
+
+    if(frameTimer!==null)return
+
+    frameTimer=setTimeout(()=>{
+
+      terminateResource(
+        "Secure RPC incomplete frame deadline exceeded"
+      )
+
+    },resourceLimits.frameTimeoutMs)
+
+    frameTimer.unref?.()
+  }
 
   const send = value => {
     if (closed || socket.destroyed) throw fatalError || new Error("Secure peer connection is closed");
     const frame = encodeFrame(value, maxFrameBytes);
+
+    if(resourceLimits){
+
+      if(resourceLimits.allowBytes &&
+         !resourceLimits.allowBytes(frame.length)){
+
+        throw terminateResource(
+          "Secure RPC traffic budget exceeded"
+        )
+      }
+
+      const buffered=Math.max(
+        queuedWriteBytes,
+        socket.writableLength??0
+      )
+
+      if(
+        buffered+frame.length>
+        resourceLimits.maxQueuedWriteBytes
+      ){
+
+        throw terminateResource(
+          "Secure RPC write buffer limit exceeded"
+        )
+      }
+
+      return new Promise((resolve,reject)=>{
+
+        let completed=false
+        let timer=null
+
+        queuedWriteBytes+=frame.length
+
+        function finish(error){
+
+          if(completed)return
+
+          completed=true
+
+          clearTimeout(timer)
+
+          outstandingWrites.delete(finish)
+
+          queuedWriteBytes-=frame.length
+
+          if(error)reject(error)
+          else resolve()
+        }
+
+        outstandingWrites.add(finish)
+
+        timer=setTimeout(()=>{
+
+          terminateResource(
+            "Secure RPC write deadline exceeded"
+          )
+
+        },resourceLimits.writeTimeoutMs)
+
+        timer.unref?.()
+
+        try{
+
+          socket.write(frame,finish)
+
+        }catch(error){
+
+          finish(error)
+        }
+      })
+    }
     return new Promise((resolve, reject) => {
       socket.write(frame, error => error ? reject(error) : resolve());
     });
@@ -121,6 +303,16 @@ export function createSecurePeerConnection(socket, {
   const onData = chunk => {
     if (closed) return;
     try {
+      if(resourceLimits?.allowBytes &&
+         !resourceLimits.allowBytes(chunk.length)){
+
+        terminateResource(
+          "Secure RPC traffic budget exceeded"
+        )
+
+        return
+      }
+
       buffer = Buffer.concat([buffer, chunk]);
       while (true) {
         if (expectedLength === null) {
@@ -133,7 +325,11 @@ export function createSecurePeerConnection(socket, {
         const frame = buffer.subarray(0, expectedLength);
         buffer = buffer.subarray(expectedLength);
         expectedLength = null;
+        clearFrameDeadline()
+
         const parsed = decodeJson(frame);
+
+        refreshIdle()
         void processMessage(parsed).catch(error => {
           if (!closed && !socket.destroyed) {
             socket.destroy(error);
@@ -141,6 +337,8 @@ export function createSecurePeerConnection(socket, {
         });
       }
       assert(buffer.length <= maxFrameBytes + 4, "Secure RPC receive buffer exceeded limit");
+
+      updateFrameDeadline()
     } catch (error) {
       socket.destroy(error);
     }
@@ -151,6 +349,8 @@ export function createSecurePeerConnection(socket, {
   socket.on("data", onData);
   socket.once("error", onError);
   socket.once("close", onClose);
+
+  refreshIdle()
 
   return Object.freeze({
     peer: peerIdentity,

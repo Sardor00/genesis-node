@@ -110,3 +110,10 @@ See [v0.1.4-alpha release notes](RELEASE-v0.1.4-alpha.md).
 The autonomous live deployment remains a controlled
 trusted-peer pilot. Testnet GEN has no established
 monetary value.
+
+## GENESIS v0.1.5-alpha
+
+Controlled public testnet preview.
+
+- [Public node installation](PUBLIC-TESTNET.md)
+- [Release notes](RELEASE-v0.1.5-alpha.md)

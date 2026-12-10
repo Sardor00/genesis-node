@@ -1,6 +1,6 @@
 {
   "name": "genesis-node-alpha",
-  "version": "0.1.4-alpha",
+  "version": "0.1.5-alpha",
   "private": true,
   "type": "module",
   "engines": {

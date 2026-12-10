@@ -508,6 +508,7 @@ export function createSecurePeerServer({
   maxConnections = 128,
   admissionMode = "trusted",
   maxConnectionsPerIp = maxConnections,
+  allowConnection = null,
   onSecurePeer
 }) {
   assertIdentity(identity);
@@ -529,6 +530,11 @@ export function createSecurePeerServer({
       Math.min(handshakeTimeoutMs,3000)
     );
   const rawPeerCounts = new Map();
+
+  assert(
+    allowConnection===null ||
+    typeof allowConnection==="function"
+  )
 
   assert(
     Number.isSafeInteger(maxConnectionsPerIp) &&
@@ -613,6 +619,25 @@ export function createSecurePeerServer({
       socket.destroy();
 
       return;
+    }
+
+    if(allowConnection){
+
+      try{
+
+        if(!allowConnection(address)){
+
+          socket.destroy()
+
+          return
+        }
+
+      }catch{
+
+        socket.destroy()
+
+        return
+      }
     }
 
     rawPeerCounts.set(address,count+1);

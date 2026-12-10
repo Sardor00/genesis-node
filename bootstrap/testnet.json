@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "chainId": "GENESIS-V4-TESTNET-1",
+  "endpoints": [
+    {
+      "host": "45.135.180.159",
+      "port": 44003,
+      "servername": "45.135.180.159",
+      "caFile": "bootstrap/genesis-vps.crt",
+      "publicKeyHex": "9A6E659EBB7585AEB56BE4957B21A55A7E388C3D8641900DF0A94431F9664B49"
+    }
+  ]
+}

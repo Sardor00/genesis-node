@@ -1,4 +1,12 @@
+
+import {
+  isIPv4 as duplexIsIPv4
+} from "node:net"
 import assert from "node:assert/strict"
+
+import {
+  createConnectionAttemptBudget
+} from "./genesis-v4-duplex-policy.mjs"
 
 import {
   createSecurePeerServer,
@@ -17,6 +25,68 @@ import {
   sendBlockAnnouncement
 } from "./genesis-v4-block-announcement.mjs"
 
+export function createDuplexSeedDialer({
+  endpoints,
+  connect
+}){
+
+  assert(Array.isArray(endpoints))
+  assert(endpoints.length>=1 && endpoints.length<=4)
+  assert.equal(typeof connect,"function")
+
+  const seeds=[...endpoints]
+  const identities=new Set()
+
+  for(const seed of seeds){
+
+    assert.match(
+      seed?.publicKeyHex,
+      /^[A-F0-9]{64}$/
+    )
+
+    assert(
+      !identities.has(seed.publicKeyHex),
+      "Duplicate bootstrap identity"
+    )
+
+    identities.add(seed.publicKeyHex)
+  }
+
+  let next=0
+
+  return async function dial(){
+
+    const start=next
+    const errors=[]
+
+    next=(start+1)%seeds.length
+
+    for(let offset=0;offset<seeds.length;offset++){
+
+      const index=(start+offset)%seeds.length
+
+      try{
+
+        const connected=await connect(seeds[index])
+
+        next=(index+1)%seeds.length
+
+        return connected
+
+      }catch(error){
+
+        errors.push(error)
+      }
+    }
+
+    throw new AggregateError(
+      errors,
+      "All configured duplex seeds unavailable"
+    )
+  }
+}
+
+
 export async function startGenesisDuplexRuntime({
   node,
   mode,
@@ -26,14 +96,29 @@ export async function startGenesisDuplexRuntime({
   cert,
   identity,
   trustedPeers,
+  admissionMode="trusted",
   endpoint,
+  endpoints=null,
   runSync,
   intervalMs=10000,
   onError=()=>{}
 }){
 
+  const seeds=endpoints??
+    (endpoint?[endpoint]:[])
+
   assert(["listen","connect"].includes(mode))
   assert.equal(typeof runSync,"function")
+
+  assert(
+    ["trusted","permissionless"].includes(admissionMode),
+    "Invalid duplex admission mode"
+  )
+
+  assert(
+    mode==="listen" || admissionMode==="trusted",
+    "Permissionless admission requires listen mode"
+  )
 
   if(mode==="listen"){
 
@@ -42,7 +127,12 @@ export async function startGenesisDuplexRuntime({
 
   }else{
 
-    assert(endpoint)
+    assert(
+      Array.isArray(seeds) &&
+      seeds.length>=1 &&
+      seeds.length<=4,
+      "One to four duplex endpoints required"
+    )
   }
 
   const hub=createGenesisDuplexHub({
@@ -52,6 +142,8 @@ export async function startGenesisDuplexRuntime({
     peerMaxRequests:128,
     windowMs:10000,
     runSync,
+    onCommittedTip:(block,sourcePeerKey)=>
+      announceTip(block,sourcePeerKey),
     onError
   })
 
@@ -72,7 +164,7 @@ export async function startGenesisDuplexRuntime({
     }
   }
 
-  function announceTip(block){
+  function announceTip(block,excludePeerKey=null){
 
     if(closing ||
        node.recoveryRequired ||
@@ -81,7 +173,7 @@ export async function startGenesisDuplexRuntime({
       return false
     }
 
-    pendingTip=block
+    pendingTip={block,excludePeerKey}
 
     if(relayPromise)return true
 
@@ -91,7 +183,10 @@ export async function startGenesisDuplexRuntime({
 
         while(pendingTip && !closing){
 
-          const tip=pendingTip
+          const {
+            block:tip,
+            excludePeerKey
+          }=pendingTip
 
           pendingTip=null
 
@@ -103,7 +198,12 @@ export async function startGenesisDuplexRuntime({
           }
 
           const results=await Promise.allSettled(
-            hub.connections().map(connection=>
+            hub.connections()
+              .filter(connection=>
+                connection.peer.peerPublicKeyHex
+                  !==excludePeerKey
+              )
+              .map(connection=>
               sendBlockAnnouncement(
                 connection,tip
               )
@@ -165,10 +265,17 @@ export async function startGenesisDuplexRuntime({
 
       server=createSecurePeerServer({
         host,port,key,cert,identity,
-        trustedPeers,
-        admissionMode:"trusted",
+        trustedPeers:admissionMode==="permissionless"
+          ?new Set()
+          :trustedPeers,
+        admissionMode,
         maxConnections:4,
         maxConnectionsPerIp:2,
+
+        allowConnection:
+          admissionMode==="permissionless"
+            ?createConnectionAttemptBudget().take
+            :null,
 
         onSecurePeer(socket,peer){
 
@@ -193,7 +300,15 @@ export async function startGenesisDuplexRuntime({
         intervalMs:Math.min(intervalMs,60000),
         maxBackoffMs:60000,
 
-        async connect(){
+        connect:createDuplexSeedDialer({
+          endpoints:seeds,
+
+          async connect(endpoint){
+
+          if(closing){
+
+            throw new Error("Duplex runtime closing")
+          }
 
           const connected=await connectSecurePeer({
             host:endpoint.host,
@@ -201,7 +316,17 @@ export async function startGenesisDuplexRuntime({
             servername:endpoint.servername,
             ca:endpoint.ca,
             identity,
-            trustedPeers
+            trustedPeers,
+
+            ...(duplexIsIPv4(endpoint.host) &&
+                endpoint.servername===endpoint.host
+              ?{
+                expectedRemoteAddress:endpoint.host,
+                expectedCertificatePem:
+                  endpoint.ca.toString(),
+                handshakeTimeoutMs:10000
+              }
+              :{})
           })
 
           try{
@@ -222,7 +347,8 @@ export async function startGenesisDuplexRuntime({
 
             throw error
           }
-        },
+          }
+        }),
 
         onError
       })

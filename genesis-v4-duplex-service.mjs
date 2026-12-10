@@ -14,6 +14,7 @@ import {
 
 import {
   createRequestBudget,
+  createByteBudget,
   createPublicSyncGate,
   createDuplexPolicy
 } from "./genesis-v4-duplex-policy.mjs"
@@ -25,6 +26,7 @@ export function createGenesisDuplexHub({
   peerMaxRequests=128,
   windowMs=10000,
   runSync=task=>task(),
+  onCommittedTip=()=>{},
   onError=()=>{}
 }){
 
@@ -35,12 +37,18 @@ export function createGenesisDuplexHub({
 
   assert.equal(typeof onError,"function")
   assert.equal(typeof runSync,"function")
+  assert.equal(typeof onCommittedTip,"function")
 
   const sessions=new Map()
 
   const globalBudget=createRequestBudget({
     maxRequests:globalMaxRequests,
     windowMs
+  })
+
+  const globalBytes=createByteBudget({
+    bytesPerSecond:4*1024*1024,
+    burstBytes:32*1024*1024
   })
 
   const syncGate=createPublicSyncGate()
@@ -72,6 +80,11 @@ export function createGenesisDuplexHub({
       windowMs
     })
 
+    const sessionBytes=createByteBudget({
+      bytesPerSecond:1024*1024,
+      burstBytes:8*1024*1024
+    })
+
     let active=null
     let sessionClosing=false
     let sessionClosePromise=null
@@ -95,28 +108,60 @@ export function createGenesisDuplexHub({
 
       if(!release)return null
 
+      let committedTip=null
+
       active=Promise.resolve()
 
-        .then(()=>runSync(()=>{
+        .then(()=>runSync(async()=>{
 
           if(closing || sessionClosing){
 
             throw new Error("Session closing")
           }
 
-          return syncFromSecurePeer(
+          const before=node.getStatus().lastBlockHash
+
+          const result=await syncFromSecurePeer(
             node,connection,{
               maxBlocksPerSync:16,
               maxSyncDurationMs:15000,
               maxRequestTimeoutMs:5000
             }
           )
+
+          if(
+            !node.recoveryRequired &&
+            node.getStatus().lastBlockHash!==before
+          ){
+
+            committedTip=node.chainHistory.at(-1)
+          }
+
+          return result
         }))
 
         .finally(()=>{
 
           active=null
           release()
+        })
+        .then(result=>{
+
+          if(committedTip && !closing){
+
+            try{
+
+              onCommittedTip(committedTip,peerKey)
+
+            }catch(error){
+
+              try{
+                onError(error)
+              }catch{}
+            }
+          }
+
+          return result
         })
 
       return active
@@ -128,6 +173,17 @@ export function createGenesisDuplexHub({
       maxPending:8,
       maxInbound:4,
       requestTimeoutMs:10000,
+
+      resourceLimits:{
+        idleTimeoutMs:120000,
+        frameTimeoutMs:10000,
+        writeTimeoutMs:10000,
+        maxQueuedWriteBytes:8*1024*1024+16,
+
+        allowBytes:bytes=>
+          sessionBytes.take(bytes) &&
+          globalBytes.take(bytes)
+      },
 
       onRequest:async({method,path,body})=>{
 
