@@ -5,6 +5,7 @@
 
     <application
         android:label="GENESIS Wallet Testnet"
+        android:icon="@drawable/ic_genesis_wallet"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:allowBackup="false"
         android:usesCleartextTraffic="false"

@@ -130,7 +130,7 @@ jobs:
 
           INPUT="apps/wallet-android/app/build/outputs/apk/release/app-release-unsigned.apk"
 
-          OUTPUT="dist/wallet/GENESIS-Wallet-v0.3.1-alpha-UNSIGNED.apk"
+          OUTPUT="dist/wallet/GENESIS-Wallet-v0.4.0-alpha-UNSIGNED.apk"
 
           test -s "$INPUT"
 
@@ -142,13 +142,13 @@ jobs:
 
           cd dist/wallet
 
-          sha256sum GENESIS-Wallet-v0.3.1-alpha-UNSIGNED.apk > SHA256SUMS
+          sha256sum GENESIS-Wallet-v0.4.0-alpha-UNSIGNED.apk > SHA256SUMS
 
           echo "PASS: Unsigned release APK prepared"
           echo "Signing must be performed locally"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: GENESIS-Wallet-v031-UNSIGNED
+          name: GENESIS-Wallet-v040-UNSIGNED
           path: dist/wallet/
           if-no-files-found: error

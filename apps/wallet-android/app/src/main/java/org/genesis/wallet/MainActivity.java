@@ -27,13 +27,13 @@ import java.util.function.Consumer;
 public final class MainActivity extends Activity {
 
     private static final int BG =
-        Color.rgb(8,13,24);
+        Color.rgb(9,14,25);
 
     private static final int CARD =
-        Color.rgb(20,34,56);
+        Color.rgb(21,33,52);
 
     private static final int CYAN =
-        Color.rgb(84,217,255);
+        Color.rgb(96,165,250);
 
     private static final int MUTED =
         Color.rgb(148,163,184);
@@ -77,6 +77,8 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
 
         scroll.setFillViewport(true);
+        scroll.setBackgroundColor(BG);
+        scroll.setVerticalScrollBarEnabled(false);
 
         panel = new LinearLayout(this);
         panel.setOrientation(
@@ -173,7 +175,11 @@ public final class MainActivity extends Activity {
 
         b.setText(title);
         b.setAllCaps(false);
-        b.setTextSize(16);
+        b.setTextSize(15);
+
+        b.setTypeface(
+            Typeface.DEFAULT,Typeface.BOLD
+        );
         b.setTextColor(Color.WHITE);
 
         b.setBackground(
@@ -196,15 +202,66 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private void quickAction(
+        LinearLayout parent,
+        String title,
+        Runnable action,
+        boolean primary
+    ) {
+
+        Button b=new Button(this);
+
+        b.setText(title);
+        b.setAllCaps(false);
+        b.setTextSize(14);
+        b.setTextColor(Color.WHITE);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+
+        b.setTypeface(
+            Typeface.DEFAULT,Typeface.BOLD
+        );
+
+        b.setPadding(dp(4),0,dp(4),0);
+
+        b.setBackground(
+            background(
+                primary
+                    ? Color.rgb(37,99,235)
+                    : Color.rgb(39,59,89),
+                14
+            )
+        );
+
+        LinearLayout.LayoutParams lp=
+            new LinearLayout.LayoutParams(
+                0,dp(52),1
+            );
+
+        lp.setMargins(dp(3),0,dp(3),0);
+
+        parent.addView(b,lp);
+
+        b.setOnClickListener(v->{
+            if(!busy) action.run();
+        });
+    }
+
     private void render() {
 
         panel.removeAllViews();
 
-        label(panel,"GENESIS",32,CYAN,true);
+        label(panel,"GENESIS",34,Color.WHITE,true);
 
         label(
             panel,
-            "WALLET / V0.3.1 ALPHA",
+            "Your assets. Your keys.",
+            14,MUTED,false
+        );
+
+        label(
+            panel,
+            "WALLET / V0.4.0 ALPHA",
             13,MUTED,true
         );
 
@@ -225,9 +282,22 @@ public final class MainActivity extends Activity {
             dp(18),dp(18),dp(18),dp(18)
         );
 
-        card.setBackground(
-            background(CARD,18)
+        GradientDrawable balanceGradient=
+            new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{
+                    Color.rgb(30,58,106),
+                    Color.rgb(15,24,43)
+                }
+            );
+
+        balanceGradient.setCornerRadius(dp(24));
+
+        balanceGradient.setStroke(
+            dp(1),Color.rgb(48,76,120)
         );
+
+        card.setBackground(balanceGradient);
 
         LinearLayout.LayoutParams cp =
             new LinearLayout.LayoutParams(-1,-2);
@@ -243,7 +313,7 @@ public final class MainActivity extends Activity {
         );
 
         balance=label(
-            card,"-- GEN",28,CYAN,true
+            card,"-- GEN",30,Color.WHITE,true
         );
 
         addressLabel=label(
@@ -255,6 +325,37 @@ public final class MainActivity extends Activity {
         );
 
         addressLabel.setTextIsSelectable(true);
+
+        if(wallet!=null) {
+
+            LinearLayout actions=
+                new LinearLayout(this);
+
+            actions.setOrientation(
+                LinearLayout.HORIZONTAL
+            );
+
+            actions.setPadding(
+                0,dp(12),0,0
+            );
+
+            card.addView(actions);
+
+            quickAction(
+                actions,"Send",
+                this::sendGEN,true
+            );
+
+            quickAction(
+                actions,"Receive",
+                this::receiveQR,false
+            );
+
+            quickAction(
+                actions,"Copy",
+                this::copyAddress,false
+            );
+        }
 
         status=label(
             panel,
@@ -278,35 +379,32 @@ public final class MainActivity extends Activity {
 
         } else if(wallet!=null) {
 
+            label(
+                panel,
+                "Activity & wallet tools",
+                19,Color.WHITE,true
+            );
+
             button(
                 "Refresh live balance",
                 this::refresh
             );
 
-            button(
-                "Send GEN",
-                this::sendGEN
-            );
+
 
             button(
                 "Inspect saved payment",
                 this::inspectPayment
             );
 
-            button(
-                "Receive GEN / QR code",
-                this::receiveQR
-            );
+
 
             button(
                 "Transaction history",
                 this::showHistory
             );
 
-            button(
-                "Copy receiving address",
-                this::copyAddress
-            );
+
 
             button(
                 "Export encrypted backup",
