@@ -204,7 +204,7 @@ public final class MainActivity extends Activity {
 
         label(
             panel,
-            "WALLET / V0.3.0 ALPHA",
+            "WALLET / V0.3.1 ALPHA",
             13,MUTED,true
         );
 
