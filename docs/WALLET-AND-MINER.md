@@ -1,6 +1,6 @@
 # GENESIS Wallet and Miner
 
-Software release: v0.1.3-alpha
+Software release: v0.1.5-alpha
 Network: GENESIS-V4-TESTNET-1
 
 ## Requirements
@@ -16,15 +16,15 @@ Other platforms have not yet been fully verified.
 
 Clone the official repository:
 
-    git clone https://github.com/Sardor00/genesis-node.git
+    git clone --branch v0.1.5-alpha https://github.com/Sardor00/genesis-node.git
     cd genesis-node
-    npm ci
+    npm ci --ignore-scripts
 
 Install dependencies from the repository root.
 
 ## Start the wallet
 
-    bash wallet/wallet.sh
+    GENESIS_WALLET_BASE_URL=https://45.135.180.159 GENESIS_WALLET_PUBLIC_MODE=1 bash wallet/wallet.sh
 
 Select option 1 to create an encrypted wallet.
 
@@ -42,7 +42,7 @@ Never share private keys or passwords.
 
 Run the miner with your own wallet address:
 
-    node genesis-public-miner.mjs YOUR_WALLET_ADDRESS
+    node genesis-public-miner.mjs YOUR_WALLET_ADDRESS https://45.135.180.159
 
 Replace YOUR_WALLET_ADDRESS with your actual TGEN4 address.
 
@@ -73,9 +73,9 @@ before attempting another payment.
 
 ## Network configuration
 
-Default public HTTPS endpoint:
+Recommended public HTTPS endpoint:
 
-    https://reef-commit-jumping-nowhere.trycloudflare.com
+    https://45.135.180.159
 
 To configure the wallet endpoint:
 
@@ -85,7 +85,7 @@ To configure the miner endpoint:
 
     node genesis-public-miner.mjs YOUR_WALLET_ADDRESS https://YOUR_TRUSTED_ENDPOINT
 
-The current Cloudflare Quick Tunnel address is temporary.
+Use the stable HTTPS endpoint explicitly.
 
 Use only trusted endpoints. Remote servers can misreport
 balances, transaction status and mining work.
@@ -116,3 +116,15 @@ but fully autonomous public mining and block propagation
 remain under development.
 
 The network is not ready for production financial use.
+
+
+## Android Native Wallet
+
+Download the signed Android APK from:
+
+https://github.com/Sardor00/genesis-node/releases/tag/wallet-v0.4.0-alpha
+
+Android 8 or newer is required.
+Termux is not required for the native wallet.
+
+Keep an encrypted wallet backup.

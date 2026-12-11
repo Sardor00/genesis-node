@@ -1,4 +1,4 @@
-# GENESIS Node, Wallet and Miner v0.1.3-alpha
+# GENESIS V4 Blockchain
 
 An independently validating blockchain reader, encrypted wallet and gateway-based miner for the experimental GENESIS V4 testnet.
 
@@ -8,6 +8,35 @@ An independently validating blockchain reader, encrypted wallet and gateway-base
 - Bootstrap: fixed, pinned GENESIS testnet reader on TCP 44002
 
 **Experimental public testnet.** Testnet GEN has no established monetary value. No external security audit has been completed. Public payments and gateway-based mining are available without pilot credentials.
+
+
+## Official GENESIS Resources
+
+- [Website](https://45.135.180.159)
+- [Blockchain Explorer](https://45.135.180.159/explorer.html)
+- [Android Wallet v0.4.0-alpha](https://github.com/Sardor00/genesis-node/releases/tag/wallet-v0.4.0-alpha)
+- [Public Mining](https://45.135.180.159/#mining)
+- [Independent Full Node](PUBLIC-TESTNET.md)
+- [Telegram Channel](https://t.me/GenesisBlockchainOfficial)
+- [Telegram Community](https://t.me/GenesisCommunityOfficial)
+
+## Public Testnet Status
+
+- Node release: v0.1.5-alpha
+- Android wallet: v0.4.0-alpha
+- Block subsidy: 25 GEN plus applicable fees
+- Maximum testnet supply: 21,000,000 GEN
+- Public peer endpoint: 45.135.180.159:44003
+- Peer beta expiration: December 18, 2026, 09:50 UTC
+
+Community testers are welcome.
+Testnet GEN has no monetary value.
+Independent security auditing remains pending.
+
+## Legacy Reader Instructions
+
+For the current independent full node, follow
+[PUBLIC-TESTNET.md](PUBLIC-TESTNET.md).
 
 ## Requirements
 
@@ -80,7 +109,7 @@ verified-prefix block admission and optimized durable storage.
 - 81/81 consolidated regression tests passed.
 - Deployed on Samsung and VPS with authenticated network agreement.
 - Existing flat storage remains the production default.
-- Consensus activation remains scheduled at height 1941.
+- The historical update specified activation at height 1941.
 
 Measurements use synthetic blockchain histories.
 

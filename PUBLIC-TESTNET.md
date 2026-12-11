@@ -73,3 +73,13 @@ Do not disable TLS verification.
 - Testnet GEN has no established monetary value.
 
 Do not use this experimental network to hold real funds.
+
+
+## Public Beta Availability
+
+Public peer access is scheduled until December 18,
+2026, at 09:50 UTC unless extended.
+
+Official website: https://45.135.180.159
+
+Community: https://t.me/GenesisCommunityOfficial
